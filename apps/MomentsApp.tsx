@@ -38,7 +38,9 @@ import {
     type MomentSettings,
     type MomentVisibility,
 } from '../utils/moments';
-import { generateImage, isImageGenerationReady } from '../utils/imageGeneration';
+import { generateImage, generateImageDetailed, isImageGenerationReady } from '../utils/imageGeneration';
+import { DB } from '../utils/db';
+import type { GalleryImage } from '../types';
 import {
     MOMENT_FREQUENCY_LABELS,
     generateMomentDraft,
@@ -619,11 +621,27 @@ export default function MomentsApp() {
                 if (canDraw && imageApi) {
                     setNpcStatus(`正在给「${draft.name}」生成头像…`);
                     try {
-                        avatar = await generateImage(
+                        const scene = '人物头像特写，正脸，生活感，方形构图，清晰的五官';
+                        const result = await generateImageDetailed(
                             imageApi,
-                            '人物头像特写，正脸，生活感，方形构图，清晰的五官',
+                            scene,
                             { appearance: draft.appearance || draft.persona },
                         );
+                        avatar = result.dataUrl;
+                        // 立刻存 Gallery（owner 角色的相册里能看到 NPC 头像，可重绘）
+                        const galleryImg: GalleryImage = {
+                            id: newMomentId('gallery'),
+                            charId: char.id,
+                            url: result.dataUrl,
+                            timestamp: Date.now(),
+                            prompt: result.fullPrompt,
+                            sceneDescription: scene,
+                            promptNegative: result.negativePrompt || undefined,
+                            globalPositive: result.globalPositive || undefined,
+                            characterAppearance: result.characterAppearance || undefined,
+                            generationSource: 'moments-npc',
+                        };
+                        try { await DB.saveGalleryImage(galleryImg); } catch { /* Gallery 存失败不阻塞 NPC 创建 */ }
                     } catch (error) {
                         console.warn('[Moments] 路人生成头像失败', error);
                     }
@@ -754,10 +772,27 @@ export default function MomentsApp() {
         setAiResult('');
         try {
             const authorChar = activeAuthor ? characters.find(character => character.id === activeAuthor.id) : undefined;
-            const image = await generateImage(config, prompt, authorChar ? {
+            const charOptions = authorChar ? {
                 character: { id: authorChar.id, name: authorChar.name, persona: authorChar.description },
-            } : {});
-            setAiResult(image);
+            } : {};
+            const result = await generateImageDetailed(config, prompt, charOptions);
+            setAiResult(result.dataUrl);
+            // 存 Gallery：activeAuthor 指向的角色相册里能看到
+            if (activeAuthor) {
+                const galleryImg: GalleryImage = {
+                    id: newMomentId('gallery'),
+                    charId: activeAuthor.id,
+                    url: result.dataUrl,
+                    timestamp: Date.now(),
+                    prompt: result.fullPrompt,
+                    sceneDescription: prompt,
+                    promptNegative: result.negativePrompt || undefined,
+                    globalPositive: result.globalPositive || undefined,
+                    characterAppearance: result.characterAppearance || undefined,
+                    generationSource: 'moments-ai',
+                };
+                try { await DB.saveGalleryImage(galleryImg); } catch { /* Gallery 存失败不阻塞 */ }
+            }
         } catch (error) {
             console.error('[Moments] AI 配图失败', error);
             setAiError(error instanceof Error ? error.message : '生成失败，请稍后重试');

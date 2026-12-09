@@ -3679,6 +3679,21 @@ export interface GalleryImage {
     reviewTimestamp?: number;
     savedDate?: string; // YYYY-MM-DD format
     chatContext?: string[]; // Recent chat messages at time of save
+    // --- AI 生图元数据（Gallery 手动生图 / NPC 头像 / 朋友圈 AI 配图 共用） ---
+    /** 完整正向 prompt（全局正向 + 角色外观 + 场景描述的拼接结果） */
+    prompt?: string;
+    /** 原始场景描述（没拼全局正向/角色外观之前的那段） */
+    sceneDescription?: string;
+    /** 本次用的负向提示词（可能为空） */
+    promptNegative?: string;
+    /** 全局正向提示词快照 */
+    globalPositive?: string;
+    /** 角色外观片段快照 */
+    characterAppearance?: string;
+    /** 这张图怎么来的 */
+    generationSource?: 'gallery-manual' | 'moments-npc' | 'moments-ai' | 'chat-user';
+    /** 重绘来源：如果这张图是重绘出来的，指向原始 GalleryImage id */
+    regenFromId?: string;
 }
 
 export interface StickerData {

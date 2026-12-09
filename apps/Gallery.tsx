@@ -18,6 +18,8 @@ import {
     removeContentFavoriteById,
     saveGalleryImageContentFavorite,
 } from '../utils/contentFavorites';
+import { generateImageDetailed, isImageGenerationReady } from '../utils/imageGeneration';
+import { newMomentId } from '../utils/moments';
 
 const getCharGradient = (name: string): string => {
     const gradients = [
@@ -81,6 +83,18 @@ const Gallery: React.FC = () => {
     // Long-press delete state
     const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [confirmDialog, setConfirmDialog] = useState<{ isOpen: boolean; title: string; message: string; variant: 'danger' | 'warning' | 'info'; confirmText: string; onConfirm: () => void; } | null>(null);
+
+    // --- 手动生图弹窗 state ---
+    const [genDialogOpen, setGenDialogOpen] = useState(false);
+    const [genCharId, setGenCharId] = useState<string>('');
+    const [genScene, setGenScene] = useState('');
+    const [genLoading, setGenLoading] = useState(false);
+
+    // --- 重绘弹窗 state ---
+    const [regenDialogOpen, setRegenDialogOpen] = useState(false);
+    const [regenScene, setRegenScene] = useState('');
+    const [regenNegative, setRegenNegative] = useState('');
+    const [regenLoading, setRegenLoading] = useState(false);
 
     // Album image counts
     const [albumCounts, setAlbumCounts] = useState<Record<string, number>>({});
@@ -316,29 +330,155 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
         }
     };
 
+    // --- 手动生图：从弹窗输入角色 + 场景描述 → 生成 → 存 Gallery ---
+    const handleManualGenerate = async () => {
+        const config = apiConfig.imageGenerationApi;
+        if (!config || !isImageGenerationReady(config)) {
+            addToast('请先到「设置 → API 配置 → 生图」接入生图接口', 'error');
+            return;
+        }
+        if (!genCharId) { addToast('请先选一个角色', 'error'); return; }
+        if (!genScene.trim()) { addToast('先写点画面描述', 'error'); return; }
+        const targetChar = characters.find(c => c.id === genCharId);
+        if (!targetChar) return;
+
+        setGenLoading(true);
+        try {
+            const result = await generateImageDetailed(config, genScene.trim(), {
+                character: { id: targetChar.id, name: targetChar.name, persona: targetChar.description },
+            });
+            const galleryImg: GalleryImage = {
+                id: newMomentId('gallery'),
+                charId: genCharId,
+                url: result.dataUrl,
+                timestamp: Date.now(),
+                prompt: result.fullPrompt,
+                sceneDescription: result.sceneDescription,
+                promptNegative: result.negativePrompt || undefined,
+                globalPositive: result.globalPositive || undefined,
+                characterAppearance: result.characterAppearance || undefined,
+                generationSource: 'gallery-manual',
+            };
+            await DB.saveGalleryImage(galleryImg);
+            // 刷新当前角色的相册网格（如果正在看这个角色的相册）
+            if (activeCharId === genCharId) {
+                setImages(prev => [galleryImg, ...prev]);
+            }
+            addToast('生图成功，已存入相册', 'success');
+            trackEvent('相册手动生图');
+            setGenDialogOpen(false);
+            setGenScene('');
+        } catch (e: any) {
+            addToast(`生图失败：${e.message}`, 'error');
+        } finally {
+            setGenLoading(false);
+        }
+    };
+
+    // --- 打开重绘弹窗：把当前图片的 prompt 填进去让用户改 ---
+    const openRegenDialog = () => {
+        if (!selectedImage?.prompt) return;
+        setRegenScene(selectedImage.sceneDescription || '');
+        setRegenNegative(selectedImage.promptNegative || '');
+        setRegenDialogOpen(true);
+    };
+
+    // --- 重绘：用改后的 prompt 再生成 → 存新记录（原记录保留） ---
+    const handleRegenerate = async () => {
+        if (!selectedImage?.charId) return;
+        const config = apiConfig.imageGenerationApi;
+        if (!config || !isImageGenerationReady(config)) {
+            addToast('生图接口未配置', 'error');
+            return;
+        }
+        const scene = regenScene.trim();
+        if (!scene) { addToast('场景描述不能为空', 'error'); return; }
+
+        setRegenLoading(true);
+        try {
+            // 如果用户改了负向，需要临时覆盖 config 来影响请求；正向 prompt 我们用 buildImagePrompt 重建
+            const tempConfig = regenNegative !== (config.negativePrompt || '')
+                ? { ...config, negativePrompt: regenNegative }
+                : config;
+            const char = characters.find(c => c.id === selectedImage.charId);
+            const charOptions = char ? {
+                character: { id: char.id, name: char.name, persona: char.description },
+            } : {};
+            const result = await generateImageDetailed(tempConfig, scene, charOptions);
+            const galleryImg: GalleryImage = {
+                id: newMomentId('gallery'),
+                charId: selectedImage.charId,
+                url: result.dataUrl,
+                timestamp: Date.now(),
+                prompt: result.fullPrompt,
+                sceneDescription: result.sceneDescription,
+                promptNegative: result.negativePrompt || undefined,
+                globalPositive: result.globalPositive || undefined,
+                characterAppearance: result.characterAppearance || undefined,
+                generationSource: selectedImage.generationSource,
+                regenFromId: selectedImage.id,
+            };
+            await DB.saveGalleryImage(galleryImg);
+            // 刷新网格
+            if (activeCharId === selectedImage.charId) {
+                setImages(prev => [galleryImg, ...prev]);
+            }
+            addToast('重绘成功，已存入相册', 'success');
+            trackEvent('相册图片重绘');
+            setRegenDialogOpen(false);
+            // 重绘完把新图设为选中，方便用户对比
+            setSelectedImage(galleryImg);
+            setView('detail');
+        } catch (e: any) {
+            addToast(`重绘失败：${e.message}`, 'error');
+        } finally {
+            setRegenLoading(false);
+        }
+    };
+
     // --- Sub-Components ---
 
     const renderAlbums = () => (
-        <div className="grid grid-cols-2 gap-5 p-5 animate-fade-in">
-            {characters.map(char => {
-                const count = albumCounts[char.id] || 0;
-                return (
-                    <button
-                        key={char.id}
-                        onClick={() => handleCharClick(char.id)}
-                        onTouchStart={() => handleAlbumPressStart(char.id)}
-                        onTouchEnd={handleAlbumPressEnd}
-                        onTouchCancel={handleAlbumPressEnd}
-                        onMouseDown={() => handleAlbumPressStart(char.id)}
-                        onMouseUp={handleAlbumPressEnd}
-                        onMouseLeave={handleAlbumPressEnd}
-                        className="flex flex-col gap-2.5 group active:scale-95 transition-all"
-                    >
-                        <AlbumCover key={char.avatar} char={char} count={count} />
-                    </button>
-                );
-            })}
-            {characters.length === 0 && <div className="col-span-2 text-center text-slate-400 py-16 text-xs">暂无角色相册</div>}
+        <div className="animate-fade-in">
+            {/* 手动生图入口 */}
+            <div className="p-4">
+                <button
+                    onClick={() => {
+                        if (!isImageGenerationReady(apiConfig.imageGenerationApi)) {
+                            addToast('请先到「设置 → API 配置 → 生图」接入生图接口', 'error');
+                            return;
+                        }
+                        setGenCharId(characters[0]?.id || '');
+                        setGenScene('');
+                        setGenDialogOpen(true);
+                    }}
+                    className="w-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white py-3 rounded-2xl font-bold shadow-lg shadow-indigo-500/20 active:scale-[0.98] transition-transform flex items-center justify-center gap-2"
+                >
+                    <span className="text-xl">✨</span>
+                    手动生图 · 存入相册
+                </button>
+            </div>
+            <div className="grid grid-cols-2 gap-5 px-5 pb-5">
+                {characters.map(char => {
+                    const count = albumCounts[char.id] || 0;
+                    return (
+                        <button
+                            key={char.id}
+                            onClick={() => handleCharClick(char.id)}
+                            onTouchStart={() => handleAlbumPressStart(char.id)}
+                            onTouchEnd={handleAlbumPressEnd}
+                            onTouchCancel={handleAlbumPressEnd}
+                            onMouseDown={() => handleAlbumPressStart(char.id)}
+                            onMouseUp={handleAlbumPressEnd}
+                            onMouseLeave={handleAlbumPressEnd}
+                            className="flex flex-col gap-2.5 group active:scale-95 transition-all"
+                        >
+                            <AlbumCover key={char.avatar} char={char} count={count} />
+                        </button>
+                    );
+                })}
+                {characters.length === 0 && <div className="col-span-2 text-center text-slate-400 py-16 text-xs">暂无角色相册</div>}
+            </div>
         </div>
     );
 
@@ -371,6 +511,11 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
             <div className="absolute top-0 left-0 w-full p-4 flex justify-between items-start z-50 pointer-events-none" data-statusbar-tone="light" style={{ paddingTop: 'max(1rem, var(--chrome-top))' }}>
                 <BackButton onClick={() => setView('grid')} variant="solid" className="pointer-events-auto" />
                 <div className="flex items-center gap-2 pointer-events-auto">
+                    {selectedImage.prompt && (
+                        <button onClick={openRegenDialog} className="text-white bg-black/40 backdrop-blur-md p-2 rounded-full active:scale-95 transition-transform hover:bg-indigo-500/60 border border-white/10" aria-label="重绘这张图">
+                            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-5 h-5"><path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99" /></svg>
+                        </button>
+                    )}
                     <button onClick={() => void handleToggleImageFavorite()} className={`text-white backdrop-blur-md p-2 rounded-full active:scale-95 transition-transform border border-white/10 ${imageFavorited ? 'bg-amber-500/80' : 'bg-black/40 hover:bg-black/60'}`} aria-label={imageFavorited ? '取消收藏图片' : '收藏图片'}>
                         <Star size={20} weight={imageFavorited ? 'fill' : 'regular'} />
                     </button>
@@ -484,6 +629,113 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
     return (
         <div className="h-full w-full bg-slate-50 flex flex-col font-light relative">
             <ConfirmDialog isOpen={!!confirmDialog} title={confirmDialog?.title || ''} message={confirmDialog?.message || ''} variant={confirmDialog?.variant} confirmText={confirmDialog?.confirmText} onConfirm={confirmDialog?.onConfirm || (() => setConfirmDialog(null))} onCancel={() => setConfirmDialog(null)} />
+
+            {/* --- 手动生图弹窗 --- */}
+            {genDialogOpen && (
+                <div className="fixed inset-0 z-[100] bg-black/60 flex items-end sm:items-center justify-center animate-fade-in" onClick={() => !genLoading && setGenDialogOpen(false)}>
+                    <div className="bg-white w-full sm:max-w-lg sm:rounded-3xl rounded-t-3xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                            <h3 className="text-base font-bold text-slate-900">✨ 手动生图</h3>
+                            <button onClick={() => !genLoading && setGenDialogOpen(false)} disabled={genLoading} className="text-slate-400 hover:text-slate-600 text-xl leading-none p-1">×</button>
+                        </div>
+                        <div className="p-5 space-y-4">
+                            <div>
+                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">存入角色相册</label>
+                                <select value={genCharId} onChange={e => setGenCharId(e.target.value)} className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:border-indigo-400">
+                                    {characters.map(c => (
+                                        <option key={c.id} value={c.id}>{c.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">画面描述</label>
+                                <textarea
+                                    value={genScene}
+                                    onChange={e => setGenScene(e.target.value)}
+                                    placeholder="比如：XXX 穿白色连衣裙坐在咖啡馆窗边看书，午后阳光..."
+                                    rows={4}
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:border-indigo-400 resize-none"
+                                />
+                                {genScene && (
+                                    <div className="mt-2 bg-slate-50 rounded-xl p-3 text-[11px] text-slate-500 font-mono leading-relaxed max-h-40 overflow-y-auto">
+                                        <div className="font-bold text-slate-700 mb-1">将拼成的完整 prompt：</div>
+                                        {apiConfig.imageGenerationApi?.positivePrompt?.trim() && (
+                                            <div><span className="text-indigo-500">[全局正向]</span> {apiConfig.imageGenerationApi.positivePrompt.trim()}</div>
+                                        )}
+                                        {characters.find(c => c.id === genCharId)?.description && (
+                                            <div><span className="text-purple-500">[角色外观]</span> {(characters.find(c => c.id === genCharId)?.description || '').slice(0, 120)}...</div>
+                                        )}
+                                        <div><span className="text-emerald-500">[场景描述]</span> {genScene}</div>
+                                    </div>
+                                )}
+                            </div>
+                            {apiConfig.imageGenerationApi?.negativePrompt?.trim() && (
+                                <div className="bg-red-50 rounded-xl p-3 text-[11px] text-red-600">
+                                    <span className="font-bold">全局负向提示词：</span>{apiConfig.imageGenerationApi.negativePrompt.trim()}
+                                </div>
+                            )}
+                            <button
+                                onClick={handleManualGenerate}
+                                disabled={genLoading || !genCharId || !genScene.trim()}
+                                className="w-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white py-3 rounded-xl font-bold active:scale-[0.98] transition-transform disabled:opacity-40 flex items-center justify-center gap-2"
+                            >
+                                {genLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div> 生成中...</> : '生成图片'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* --- 重绘弹窗 --- */}
+            {regenDialogOpen && selectedImage && (
+                <div className="fixed inset-0 z-[100] bg-black/60 flex items-end sm:items-center justify-center animate-fade-in" onClick={() => !regenLoading && setRegenDialogOpen(false)}>
+                    <div className="bg-white w-full sm:max-w-lg sm:rounded-3xl rounded-t-3xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                        <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                            <h3 className="text-base font-bold text-slate-900">🔄 重绘这张图</h3>
+                            <button onClick={() => !regenLoading && setRegenDialogOpen(false)} disabled={regenLoading} className="text-slate-400 hover:text-slate-600 text-xl leading-none p-1">×</button>
+                        </div>
+                        <div className="p-5 space-y-4">
+                            <div className="rounded-xl overflow-hidden">
+                                <TokenImg value={selectedImage.url} className="w-full h-40 object-cover" />
+                            </div>
+                            <div className="bg-slate-50 rounded-xl p-3 text-[11px] text-slate-500 space-y-1 max-h-32 overflow-y-auto">
+                                <div className="font-bold text-slate-700">当前完整 prompt（供参考）：</div>
+                                <div className="whitespace-pre-wrap break-all">{selectedImage.prompt}</div>
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">场景描述（可改）</label>
+                                <textarea
+                                    value={regenScene}
+                                    onChange={e => setRegenScene(e.target.value)}
+                                    rows={3}
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:border-indigo-400 resize-none"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5 block">负向提示词（可改，留空则用全局配置）</label>
+                                <textarea
+                                    value={regenNegative}
+                                    onChange={e => setRegenNegative(e.target.value)}
+                                    placeholder={apiConfig.imageGenerationApi?.negativePrompt?.trim() || '留空'}
+                                    rows={2}
+                                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-800 focus:outline-none focus:border-indigo-400 resize-none"
+                                />
+                            </div>
+                            <p className="text-[11px] text-slate-400 leading-relaxed">
+                                重绘会保留角色的全局外观提示词和当前设置的负向提示词，只替换你改的「场景描述」部分。
+                                生成完会存一张新图，原图保留。
+                            </p>
+                            <button
+                                onClick={handleRegenerate}
+                                disabled={regenLoading || !regenScene.trim()}
+                                className="w-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white py-3 rounded-xl font-bold active:scale-[0.98] transition-transform disabled:opacity-40 flex items-center justify-center gap-2"
+                            >
+                                {regenLoading ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></div> 重绘中...</> : '重新生成'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* Header */}
             {view !== 'detail' && (

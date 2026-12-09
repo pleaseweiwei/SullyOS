@@ -50,7 +50,7 @@ export interface GenerateImageOptions {
  * 角色：手填外观优先，留空用人设；NPC：用生成时写好的外观。
  * 负向提示词单独走请求参数，不拼进这里。
  */
-function buildImagePrompt(config: ImageGenerationApiConfig, scene: string, options: GenerateImageOptions): string {
+export function buildImagePrompt(config: ImageGenerationApiConfig, scene: string, options: GenerateImageOptions): string {
     const sections: string[] = [];
     const positive = config.positivePrompt?.trim();
     if (positive) sections.push(positive);
@@ -67,6 +67,16 @@ function buildImagePrompt(config: ImageGenerationApiConfig, scene: string, optio
 
     sections.push(scene);
     return sections.join('\n');
+}
+
+/** 详细返回：图片 + 完整 prompt 信息，供 Gallery 存储与重绘使用。 */
+export interface GeneratedImageResult {
+    dataUrl: string;
+    fullPrompt: string;           // 拼好的完整正向 prompt（全局正向 + 角色外观 + 场景）
+    sceneDescription: string;     // 原始场景描述（没拼全局/角色之前的那段）
+    negativePrompt: string;       // 负向提示词（可能为空）
+    globalPositive: string;       // 全局正向（可能为空）
+    characterAppearance: string;  // 拼进 prompt 的角色外观片段（可能为空）
 }
 
 export async function generateImage(
@@ -128,6 +138,85 @@ export async function generateImage(
         if (error instanceof DOMException && error.name === 'AbortError') {
             throw new Error('生图超时，请稍后重试');
         }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/**
+ * 详细版生图：返回完整 prompt 信息 + 图片，供 Gallery 存储和重绘使用。
+ * 内部实现与 generateImage 完全相同，只是返回值包含额外元数据。
+ */
+export async function generateImageDetailed(
+    config: ImageGenerationApiConfig,
+    scene: string,
+    options: GenerateImageOptions = {},
+): Promise<GeneratedImageResult> {
+    const url = resolveImagesGenerationUrl(config.baseUrl);
+    if (!url) throw new Error('请先在设置里填写生图 API 地址');
+    if (!config.model.trim()) throw new Error('请先在设置里填写生图模型');
+    const text = scene.trim();
+    if (!text) throw new Error('先写点内容，或描述想生成的画面');
+    const finalPrompt = buildImagePrompt(config, text, options);
+    const negative = config.negativePrompt?.trim() || '';
+    const globalPositive = config.positivePrompt?.trim() || '';
+
+    // 把角色外观片段也抽出来，供 Gallery 展示时分区域
+    const configured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
+    const appearanceRaw = options.appearance?.trim() || configured || options.character?.persona?.trim() || '';
+    let characterAppearance = '';
+    if (options.character?.name?.trim() && appearanceRaw) {
+        characterAppearance = `【人物外观】${options.character.name.trim()}：${appearanceRaw.slice(0, 600)}`;
+    } else if (options.character?.name?.trim()) {
+        characterAppearance = `【画面人物】${options.character.name.trim()}`;
+    } else if (appearanceRaw) {
+        characterAppearance = `【人物外观】${appearanceRaw.slice(0, 600)}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT);
+    const signal = options.signal ?? controller.signal;
+
+    const call = (withResponseFormat: boolean, withNegative: boolean) => fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}),
+        },
+        body: JSON.stringify({
+            model: config.model.trim(),
+            prompt: finalPrompt,
+            n: 1,
+            size: config.size || '1024x1024',
+            ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
+            ...(withNegative && negative ? { negative_prompt: negative } : {}),
+        }),
+        signal,
+    });
+
+    try {
+        let res = await call(true, true);
+        if (!res.ok && res.status === 400) res = await call(false, true);
+        if (!res.ok && res.status === 400 && negative) res = await call(false, false);
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
+        }
+        const json = await res.json();
+        const item = Array.isArray(json?.data) ? json.data[0] : undefined;
+        const b64 = item?.b64_json || json?.b64_json;
+        let dataUrl: string;
+        if (typeof b64 === 'string' && b64) {
+            dataUrl = `data:image/png;base64,${b64}`;
+        } else {
+            const remote = item?.url || json?.url;
+            if (typeof remote !== 'string' || !remote) throw new Error('生图接口没有返回图片');
+            dataUrl = await urlToDataUrl(remote);
+        }
+        return { dataUrl, fullPrompt: finalPrompt, sceneDescription: text, negativePrompt: negative, globalPositive, characterAppearance };
+    } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') throw new Error('生图超时，请稍后重试');
         throw error;
     } finally {
         clearTimeout(timer);
