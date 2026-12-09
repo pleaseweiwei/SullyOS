@@ -52,11 +52,28 @@ export interface MomentPost {
     source: MomentPostSource;
 }
 
+export interface MomentImageApiConfig {
+    /** OpenAI 兼容接口根地址，例如 https://api.openai.com/v1（也可直接填到 /images/generations）。 */
+    baseUrl: string;
+    apiKey: string;
+    model: string;
+    /** 出图尺寸，如 1024x1024。 */
+    size: string;
+}
+
 export interface MomentSettings {
     id: 'main';
     /** 朋友圈封面（data URL 或 http(s) 地址）。 */
     cover: string;
+    /** AI 配图用的生图接口；未配置时发帖页不显示可用配图。 */
+    imageApi?: MomentImageApiConfig;
     updatedAt: number;
+}
+
+export interface MomentSettingsPatch {
+    cover?: string;
+    /** 传 null 表示清空生图配置。 */
+    imageApi?: MomentImageApiConfig | null;
 }
 
 const STORE_POSTS = 'moment_posts';
@@ -140,9 +157,17 @@ export async function loadMomentSettings(): Promise<MomentSettings | null> {
     });
 }
 
-export async function saveMomentSettings(cover: string): Promise<MomentSettings> {
+export async function saveMomentSettings(patch: MomentSettingsPatch): Promise<MomentSettings> {
     const db = await openDB();
-    const settings: MomentSettings = { id: 'main', cover, updatedAt: Date.now() };
+    const existing = await loadMomentSettings();
+    const hasImageApi = Object.prototype.hasOwnProperty.call(patch, 'imageApi');
+    const imageApi = hasImageApi ? (patch.imageApi ?? undefined) : existing?.imageApi;
+    const settings: MomentSettings = {
+        id: 'main',
+        cover: patch.cover ?? existing?.cover ?? '',
+        ...(imageApi ? { imageApi } : {}),
+        updatedAt: Date.now(),
+    };
     await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_SETTINGS, 'readwrite');
         tx.objectStore(STORE_SETTINGS).put(settings);

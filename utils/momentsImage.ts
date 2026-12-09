@@ -1,0 +1,92 @@
+import type { MomentImageApiConfig } from './moments';
+
+/**
+ * 朋友圈 AI 配图：走 OpenAI 兼容的 images/generations 接口。
+ * 只做最小实现——不依赖其它 App 的会话配置，失败时把接口原文带回给调用方提示。
+ */
+
+const IMAGE_REQUEST_TIMEOUT = 180_000;
+
+/** 用户填 .../v1 时补成 .../v1/images/generations；已经填全的保持不变。 */
+export function resolveImagesGenerationUrl(baseUrl: string): string {
+    const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+    if (!base) return '';
+    if (/\/images\/generations$/i.test(base)) return base;
+    return `${base}/images/generations`;
+}
+
+/** 远程图片尽量转成 data URL，避免链接过期或跨域限制；转不了就原样返回。 */
+async function urlToDataUrl(url: string): Promise<string> {
+    try {
+        const res = await fetch(url);
+        if (!res.ok) return url;
+        const blob = await res.blob();
+        return await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error || new Error('图片读取失败'));
+            reader.readAsDataURL(blob);
+        });
+    } catch {
+        return url;
+    }
+}
+
+export async function generateMomentImage(
+    config: MomentImageApiConfig,
+    prompt: string,
+    options: { signal?: AbortSignal } = {},
+): Promise<string> {
+    const url = resolveImagesGenerationUrl(config.baseUrl);
+    if (!url) throw new Error('请先在朋友圈设置里填写生图 API 地址');
+    if (!config.model.trim()) throw new Error('请先在朋友圈设置里填写生图模型');
+    const text = prompt.trim();
+    if (!text) throw new Error('先写点内容，或描述想生成的画面');
+
+    // 浏览器直接调接口可能很久，给个上限，避免按钮一直转圈。
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT);
+    const signal = options.signal ?? controller.signal;
+
+    const call = (withResponseFormat: boolean) => fetch(url, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}),
+        },
+        body: JSON.stringify({
+            model: config.model.trim(),
+            prompt: text,
+            n: 1,
+            size: config.size || '1024x1024',
+            ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
+        }),
+        signal,
+    });
+
+    try {
+        // 少数兼容服务不认 response_format，400 时去掉再试一次。
+        let res = await call(true);
+        if (!res.ok && res.status === 400) {
+            res = await call(false);
+        }
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
+        }
+        const json = await res.json();
+        const item = Array.isArray(json?.data) ? json.data[0] : undefined;
+        const b64 = item?.b64_json || json?.b64_json;
+        if (typeof b64 === 'string' && b64) return `data:image/png;base64,${b64}`;
+        const remote = item?.url || json?.url;
+        if (typeof remote === 'string' && remote) return urlToDataUrl(remote);
+        throw new Error('生图接口没有返回图片');
+    } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+            throw new Error('生图超时，请稍后重试');
+        }
+        throw error;
+    } finally {
+        clearTimeout(timer);
+    }
+}

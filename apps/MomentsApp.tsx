@@ -4,10 +4,12 @@ import {
     Camera,
     ChatCircle,
     DotsThree,
+    GearSix,
     Heart,
     ImageSquare,
     MapPin,
     Plus,
+    Sparkle,
     X,
 } from '@phosphor-icons/react';
 import { useOS } from '../context/OSContext';
@@ -22,11 +24,21 @@ import {
     saveMomentSettings,
     type MomentAuthor,
     type MomentComment,
+    type MomentImageApiConfig,
     type MomentPost,
     type MomentSettings,
     type MomentVisibility,
 } from '../utils/moments';
+import { generateMomentImage } from '../utils/momentsImage';
 import './moments.css';
+
+const EMPTY_IMAGE_API: MomentImageApiConfig = { baseUrl: '', apiKey: '', model: '', size: '1024x1024' };
+const IMAGE_SIZES = [
+    { value: '1024x1024', label: '1024 × 1024（方图）' },
+    { value: '1024x1536', label: '1024 × 1536（竖图）' },
+    { value: '1536x1024', label: '1536 × 1024（横图）' },
+    { value: '512x512', label: '512 × 512（小图）' },
+];
 
 const MAX_IMAGES = 9;
 
@@ -200,6 +212,19 @@ export default function MomentsApp() {
     const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
     const [commentText, setCommentText] = useState('');
 
+    // 设置（生图接口）
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [apiDraft, setApiDraft] = useState<MomentImageApiConfig>(EMPTY_IMAGE_API);
+    const [savingSettings, setSavingSettings] = useState(false);
+    const [apiError, setApiError] = useState('');
+
+    // AI 配图
+    const [aiOpen, setAiOpen] = useState(false);
+    const [aiPrompt, setAiPrompt] = useState('');
+    const [aiLoading, setAiLoading] = useState(false);
+    const [aiResult, setAiResult] = useState('');
+    const [aiError, setAiError] = useState('');
+
     const coverInputRef = useRef<HTMLInputElement | null>(null);
     const imageInputRef = useRef<HTMLInputElement | null>(null);
     const commentInputRef = useRef<HTMLInputElement | null>(null);
@@ -263,6 +288,10 @@ export default function MomentsApp() {
             setDraftVisibility('public');
             setDraftAuthorId(USER_AUTHOR_ID);
         }
+        setAiOpen(false);
+        setAiPrompt('');
+        setAiResult('');
+        setAiError('');
         setComposeOpen(true);
     };
 
@@ -270,6 +299,9 @@ export default function MomentsApp() {
         if (saving) return;
         setComposeOpen(false);
         setEditing(null);
+        setAiOpen(false);
+        setAiResult('');
+        setAiError('');
     };
 
     const persistPost = async (updated: MomentPost) => {
@@ -341,7 +373,7 @@ export default function MomentsApp() {
         if (!file) return;
         try {
             const compressed = await compressImage(file, 1080, 0.8);
-            const next = await saveMomentSettings(compressed);
+            const next = await saveMomentSettings({ cover: compressed });
             setSettings(next);
         } catch (error) {
             console.error('[Moments] 封面上传失败', error);
@@ -349,6 +381,80 @@ export default function MomentsApp() {
         } finally {
             if (coverInputRef.current) coverInputRef.current.value = '';
         }
+    };
+
+    const openSettings = () => {
+        setApiDraft(settings?.imageApi ? { ...settings.imageApi } : { ...EMPTY_IMAGE_API });
+        setApiError('');
+        setSettingsOpen(true);
+    };
+
+    const saveImageSettings = async () => {
+        const baseUrl = apiDraft.baseUrl.trim();
+        const model = apiDraft.model.trim();
+        if (Boolean(baseUrl) !== Boolean(model)) {
+            setApiError('接口地址和模型需要一起填写');
+            return;
+        }
+        setSavingSettings(true);
+        setApiError('');
+        try {
+            const next = await saveMomentSettings({
+                imageApi: baseUrl ? {
+                    baseUrl,
+                    apiKey: apiDraft.apiKey.trim(),
+                    model,
+                    size: apiDraft.size || '1024x1024',
+                } : null,
+            });
+            setSettings(next);
+            setSettingsOpen(false);
+        } catch (error) {
+            console.error('[Moments] 生图设置保存失败', error);
+            setApiError('保存失败，请稍后重试');
+        } finally {
+            setSavingSettings(false);
+        }
+    };
+
+    const openAiImage = () => {
+        const configured = Boolean(settings?.imageApi?.baseUrl && settings?.imageApi?.model);
+        if (!configured) {
+            setSettingsOpen(true);
+            setApiDraft(settings?.imageApi ? { ...settings.imageApi } : { ...EMPTY_IMAGE_API });
+            setApiError('先配置生图接口，才能使用 AI 配图');
+            return;
+        }
+        setAiPrompt('');
+        setAiResult('');
+        setAiError('');
+        setAiOpen(true);
+    };
+
+    const runAiImage = async () => {
+        const config = settings?.imageApi;
+        if (!config) return;
+        const authorHint = activeAuthor ? `以「${activeAuthor.name}」的视角，` : '';
+        const prompt = aiPrompt.trim() || `${authorHint}${draftText.trim()}`;
+        setAiLoading(true);
+        setAiError('');
+        setAiResult('');
+        try {
+            const image = await generateMomentImage(config, prompt);
+            setAiResult(image);
+        } catch (error) {
+            console.error('[Moments] AI 配图失败', error);
+            setAiError(error instanceof Error ? error.message : '生成失败，请稍后重试');
+        } finally {
+            setAiLoading(false);
+        }
+    };
+
+    const useAiImage = () => {
+        if (!aiResult) return;
+        setDraftImages(prev => [...prev, aiResult].slice(0, MAX_IMAGES));
+        setAiOpen(false);
+        setAiResult('');
     };
 
     const toggleLike = async (post: MomentPost) => {
@@ -481,9 +587,14 @@ export default function MomentsApp() {
                 <button className="moments-topbtn" onClick={closeApp} aria-label="返回桌面">
                     <ArrowLeft size={20} weight="bold" />
                 </button>
-                <button className="moments-topbtn" onClick={() => openCompose()} aria-label="发朋友圈">
-                    <Camera size={20} weight="fill" />
-                </button>
+                <div className="moments-topbar-right">
+                    <button className="moments-topbtn" onClick={openSettings} aria-label="朋友圈设置">
+                        <GearSix size={20} />
+                    </button>
+                    <button className="moments-topbtn" onClick={() => openCompose()} aria-label="发朋友圈">
+                        <Camera size={20} weight="fill" />
+                    </button>
+                </div>
             </div>
 
             {commentDraft && commentingPost && (
@@ -554,6 +665,12 @@ export default function MomentsApp() {
                                 </button>
                             )}
                         </div>
+                        {draftImages.length < MAX_IMAGES && (
+                            <button className="moments-ai-entry" onClick={openAiImage}>
+                                <Sparkle size={16} weight="fill" />
+                                <span>AI 配图</span>
+                            </button>
+                        )}
                         <label className="moments-compose-row">
                             <span><MapPin size={15} /> 所在位置</span>
                             <input
@@ -570,6 +687,122 @@ export default function MomentsApp() {
                                 <option value="private">仅自己可见</option>
                             </select>
                         </label>
+                    </div>
+                </div>
+            )}
+
+            {settingsOpen && (
+                <div className="moments-sheet-mask" onClick={() => { if (!savingSettings) setSettingsOpen(false); }}>
+                    <div className="moments-sheet" onClick={event => event.stopPropagation()}>
+                        <div className="moments-sheet-head">
+                            <strong>朋友圈设置</strong>
+                            <button onClick={() => { if (!savingSettings) setSettingsOpen(false); }} aria-label="关闭设置">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="moments-sheet-body">
+                            <p className="moments-sheet-hint">
+                                AI 配图使用 OpenAI 兼容的 images/generations 接口。地址填到 /v1 即可，例如 https://api.openai.com/v1；清空地址即关闭配图。
+                            </p>
+                            <label className="moments-field">
+                                <span>接口地址</span>
+                                <input
+                                    value={apiDraft.baseUrl}
+                                    onChange={event => setApiDraft(prev => ({ ...prev, baseUrl: event.target.value }))}
+                                    placeholder="https://api.openai.com/v1"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                />
+                            </label>
+                            <label className="moments-field">
+                                <span>API Key</span>
+                                <input
+                                    type="password"
+                                    value={apiDraft.apiKey}
+                                    onChange={event => setApiDraft(prev => ({ ...prev, apiKey: event.target.value }))}
+                                    placeholder="sk-...（可留空）"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                />
+                            </label>
+                            <label className="moments-field">
+                                <span>模型</span>
+                                <input
+                                    value={apiDraft.model}
+                                    onChange={event => setApiDraft(prev => ({ ...prev, model: event.target.value }))}
+                                    placeholder="dall-e-3 / gpt-image-1 / flux"
+                                    autoCapitalize="off"
+                                    spellCheck={false}
+                                />
+                            </label>
+                            <label className="moments-field">
+                                <span>尺寸</span>
+                                <select
+                                    value={apiDraft.size}
+                                    onChange={event => setApiDraft(prev => ({ ...prev, size: event.target.value }))}
+                                >
+                                    {IMAGE_SIZES.map(size => (
+                                        <option key={size.value} value={size.value}>{size.label}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            {apiError && <p className="moments-sheet-error">{apiError}</p>}
+                            <button className="moments-primary" disabled={savingSettings} onClick={() => void saveImageSettings()}>
+                                {savingSettings ? '保存中…' : '保存'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {aiOpen && (
+                <div className="moments-sheet-mask" onClick={() => { if (!aiLoading) setAiOpen(false); }}>
+                    <div className="moments-sheet moments-ai-sheet" onClick={event => event.stopPropagation()}>
+                        <div className="moments-sheet-head">
+                            <strong>AI 配图</strong>
+                            <button onClick={() => { if (!aiLoading) setAiOpen(false); }} aria-label="关闭配图">
+                                <X size={18} />
+                            </button>
+                        </div>
+                        <div className="moments-sheet-body">
+                            {aiResult ? (
+                                <div className="moments-ai-preview">
+                                    <img src={aiResult} alt="AI 配图预览" />
+                                </div>
+                            ) : (
+                                <div className={`moments-ai-placeholder${aiLoading ? ' loading' : ''}`}>
+                                    <Sparkle size={28} weight="fill" />
+                                    <span>{aiLoading ? '正在生成，可能需要几十秒…' : '描述想要的画面，留空则用动态文字生成'}</span>
+                                </div>
+                            )}
+                            <label className="moments-field moments-field-block">
+                                <span>画面描述</span>
+                                <textarea
+                                    value={aiPrompt}
+                                    onChange={event => setAiPrompt(event.target.value)}
+                                    rows={3}
+                                    maxLength={500}
+                                    placeholder={draftText.trim() || '例如：傍晚的城市街头，暖色路灯，生活感摄影'}
+                                />
+                            </label>
+                            {aiError && <p className="moments-sheet-error">{aiError}</p>}
+                            <div className="moments-sheet-actions">
+                                {aiResult ? (
+                                    <>
+                                        <button className="moments-secondary" disabled={aiLoading} onClick={() => void runAiImage()}>
+                                            重新生成
+                                        </button>
+                                        <button className="moments-primary" onClick={useAiImage}>
+                                            加入动态
+                                        </button>
+                                    </>
+                                ) : (
+                                    <button className="moments-primary" disabled={aiLoading} onClick={() => void runAiImage()}>
+                                        {aiLoading ? '生成中…' : '生成'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
                     </div>
                 </div>
             )}
