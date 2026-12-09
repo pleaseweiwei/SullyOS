@@ -426,6 +426,10 @@ export interface ImageGenerationApiConfig {
   model: string;
   /** 出图尺寸，如 1024x1024。 */
   size: string;
+  /** 全局画面风格/游戏提示词，追加到每一次生图；留空不加。 */
+  stylePrompt?: string;
+  /** 每个角色的固定外观提示词（key = 角色 id）；留空时自动从角色人设读取。 */
+  characterPrompts?: Record<string, string>;
 }
 
 export interface APIConfig {

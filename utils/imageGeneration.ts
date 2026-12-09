@@ -37,16 +37,48 @@ async function urlToDataUrl(url: string): Promise<string> {
     }
 }
 
+export interface GenerateImageOptions {
+    signal?: AbortSignal;
+    /** 画面中的人物：优先用该角色的外观提示词，没填则自动从人设读取。 */
+    character?: { id: string; name?: string; persona?: string };
+    /** 明确的外观描述（如路人），优先级高于角色配置与人设。 */
+    appearance?: string;
+}
+
+/**
+ * 拼出生图提示词：
+ * 全局画面风格 → 人物外观（配置 > 显式传入 > 人设）→ 本次画面描述。
+ */
+function buildImagePrompt(config: ImageGenerationApiConfig, scene: string, options: GenerateImageOptions): string {
+    const sections: string[] = [];
+    const style = config.stylePrompt?.trim();
+    if (style) sections.push(`【全局画面风格】${style}`);
+
+    const configured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
+    const appearance = options.appearance?.trim() || configured || options.character?.persona?.trim();
+    if (options.character || appearance) {
+        const name = options.character?.name?.trim();
+        const appearanceText = appearance ? appearance.slice(0, 600) : '';
+        if (name && appearanceText) sections.push(`【人物外观】${name}：${appearanceText}`);
+        else if (name) sections.push(`【画面人物】${name}`);
+        else if (appearanceText) sections.push(`【人物外观】${appearanceText}`);
+    }
+
+    sections.push(scene);
+    return sections.join('\n');
+}
+
 export async function generateImage(
     config: ImageGenerationApiConfig,
     prompt: string,
-    options: { signal?: AbortSignal } = {},
+    options: GenerateImageOptions = {},
 ): Promise<string> {
     const url = resolveImagesGenerationUrl(config.baseUrl);
     if (!url) throw new Error('请先在设置里填写生图 API 地址');
     if (!config.model.trim()) throw new Error('请先在设置里填写生图模型');
     const text = prompt.trim();
     if (!text) throw new Error('先写点内容，或描述想生成的画面');
+    const finalPrompt = buildImagePrompt(config, text, options);
 
     // 浏览器直接调接口可能很久，给个上限，避免按钮一直转圈。
     const controller = new AbortController();
@@ -61,7 +93,7 @@ export async function generateImage(
         },
         body: JSON.stringify({
             model: config.model.trim(),
-            prompt: text,
+            prompt: finalPrompt,
             n: 1,
             size: config.size || '1024x1024',
             ...(withResponseFormat ? { response_format: 'b64_json' } : {}),

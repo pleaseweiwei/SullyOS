@@ -231,14 +231,14 @@ function parseJsonArray(content: string): unknown[] {
     }
 }
 
-/** 让归属角色帮忙构思几个朋友圈路人。只出名字和人设，头像由调用方走生图接口。 */
+/** 让归属角色帮忙构思几个朋友圈路人。只出名字、人设和外观，头像由调用方走生图接口。 */
 export async function generateMomentNpcs(
     owner: CharacterProfile,
     count: number,
     existingNames: string[],
     globalApi: APIConfig,
     presets: readonly ApiPreset[] = [],
-): Promise<Array<{ name: string; persona: string }>> {
+): Promise<Array<{ name: string; persona: string; appearance: string }>> {
     const api = resolveDialogueApi(globalApi, owner, undefined, presets);
     const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
     if (!baseUrl || !api.model) throw new Error('这个角色没有可用的对话 API');
@@ -258,10 +258,11 @@ ${persona || `（按「${owner.name}」这个名字自然发挥）`}
 - 名字像真实的中文姓名或网名，不要重复已有名字：${existing.length ? existing.join('、') : '（暂无）'}
 - 不要用「${owner.name}」本人或用户的名字。
 - 每个人一句话人设（20~60 字），写清身份、性格，以及和「${owner.name}」大概是什么关系。
+- 每个人再写一句固定外观（20~50 字）：年龄感、发型、五官特征、体型、常见穿搭。之后生图会一直沿用，不要写临时动作或场景。
 
 ## 输出格式
 只输出 JSON 数组，不要代码围栏、不要额外说明：
-[{"name":"名字","persona":"一句话人设"}]`;
+[{"name":"名字","persona":"一句话人设","appearance":"固定外观"}]`;
 
     const res = await fetchLlm(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -291,14 +292,15 @@ ${persona || `（按「${owner.name}」这个名字自然发挥）`}
 
     const arr = parseJsonArray(extractContent(await safeResponseJson(res)));
     const seen = new Set(existingNames.map(name => name.trim()).filter(Boolean));
-    const out: Array<{ name: string; persona: string }> = [];
+    const out: Array<{ name: string; persona: string; appearance: string }> = [];
     for (const item of arr) {
-        const record = item as { name?: unknown; persona?: unknown };
+        const record = item as { name?: unknown; persona?: unknown; appearance?: unknown };
         const name = String(record?.name ?? '').trim().slice(0, 20);
         const text = String(record?.persona ?? '').trim().slice(0, 120);
+        const appearance = String(record?.appearance ?? '').trim().slice(0, 160);
         if (!name || !text || seen.has(name)) continue;
         seen.add(name);
-        out.push({ name, persona: text });
+        out.push({ name, persona: text, appearance });
         if (out.length >= count) break;
     }
     return out;

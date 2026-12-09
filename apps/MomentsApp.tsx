@@ -621,7 +621,8 @@ export default function MomentsApp() {
                     try {
                         avatar = await generateImage(
                             imageApi,
-                            `人物头像特写，${draft.persona}，正脸，生活感，方形构图，清晰的五官`,
+                            '人物头像特写，正脸，生活感，方形构图，清晰的五官',
+                            { appearance: draft.appearance || draft.persona },
                         );
                     } catch (error) {
                         console.warn('[Moments] 路人生成头像失败', error);
@@ -633,6 +634,7 @@ export default function MomentsApp() {
                     ownerCharacterName: char.name,
                     name: draft.name,
                     persona: draft.persona,
+                    appearancePrompt: draft.appearance || undefined,
                     avatar,
                     createdAt: Date.now(),
                 };
@@ -751,7 +753,10 @@ export default function MomentsApp() {
         setAiError('');
         setAiResult('');
         try {
-            const image = await generateImage(config, prompt);
+            const authorChar = activeAuthor ? characters.find(character => character.id === activeAuthor.id) : undefined;
+            const image = await generateImage(config, prompt, authorChar ? {
+                character: { id: authorChar.id, name: authorChar.name, persona: authorChar.description },
+            } : {});
             setAiResult(image);
         } catch (error) {
             console.error('[Moments] AI 配图失败', error);

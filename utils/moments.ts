@@ -72,6 +72,8 @@ export interface MomentNpc {
     name: string;
     /** 一句话人设与和角色的关系。 */
     persona: string;
+    /** 固定外观提示词（年龄、发型、五官、体型、常见穿搭）；旧的 NPC 可能没有。 */
+    appearancePrompt?: string;
     /** AI 生成的头像（data URL），失败时为空。 */
     avatar: string;
     createdAt: number;

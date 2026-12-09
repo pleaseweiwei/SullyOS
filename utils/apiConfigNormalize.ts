@@ -74,11 +74,19 @@ function normalizeImageGenerationApi(value: ImageGenerationApiConfig | undefined
   const baseUrl = normalizeApiBaseUrl(value.baseUrl);
   const model = normalizeApiModel(value.model);
   if (!baseUrl || !model) return undefined;
+  const stylePrompt = cleanEdgeCharacters(value.stylePrompt);
+  const characterPrompts = value.characterPrompts && typeof value.characterPrompts === 'object'
+    ? Object.fromEntries(Object.entries(value.characterPrompts)
+      .map(([id, prompt]) => [cleanEdgeCharacters(id), cleanEdgeCharacters(prompt)] as const)
+      .filter(([id, prompt]) => id && prompt))
+    : {};
   return {
     baseUrl,
     apiKey: normalizeApiCredential(value.apiKey),
     model,
     size: cleanEdgeCharacters(value.size) || '1024x1024',
+    ...(stylePrompt ? { stylePrompt } : {}),
+    ...(Object.keys(characterPrompts).length ? { characterPrompts } : {}),
   };
 }
 
