@@ -75,6 +75,19 @@ export interface MomentSettings {
     updatedAt: number;
 }
 
+/** 从某个角色生成的路人。归属角色只用来决定用谁的 API、以及展示来源。 */
+export interface MomentNpc {
+    id: string;
+    ownerCharacterId: string;
+    ownerCharacterName: string;
+    name: string;
+    /** 一句话人设与和角色的关系。 */
+    persona: string;
+    /** AI 生成的头像（data URL），失败时为空。 */
+    avatar: string;
+    createdAt: number;
+}
+
 export interface MomentSettingsPatch {
     cover?: string;
     /** 传 null 表示清空生图配置。 */
@@ -84,6 +97,7 @@ export interface MomentSettingsPatch {
 
 const STORE_POSTS = 'moment_posts';
 const STORE_SETTINGS = 'moment_settings';
+const STORE_NPCS = 'moment_npcs';
 
 export const USER_AUTHOR_ID = 'user';
 
@@ -147,6 +161,45 @@ export async function deleteMomentPostsByAuthor(authorId: string): Promise<void>
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
         tx.onabort = () => reject(tx.error || new Error('朋友圈动态清理失败'));
+    });
+}
+
+export async function listMomentNpcs(): Promise<MomentNpc[]> {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        if (!db.objectStoreNames.contains(STORE_NPCS)) {
+            resolve([]);
+            return;
+        }
+        const request = db.transaction(STORE_NPCS, 'readonly').objectStore(STORE_NPCS).getAll();
+        request.onsuccess = () => {
+            const npcs = (request.result || []) as MomentNpc[];
+            npcs.sort((a, b) => a.createdAt - b.createdAt);
+            resolve(npcs);
+        };
+        request.onerror = () => reject(request.error);
+    });
+}
+
+export async function putMomentNpc(npc: MomentNpc): Promise<void> {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NPCS, 'readwrite');
+        tx.objectStore(STORE_NPCS).put(npc);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('路人生成失败'));
+    });
+}
+
+export async function deleteMomentNpc(id: string): Promise<void> {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NPCS, 'readwrite');
+        tx.objectStore(STORE_NPCS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('路人删除失败'));
     });
 }
 

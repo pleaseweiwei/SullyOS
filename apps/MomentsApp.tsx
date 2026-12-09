@@ -16,15 +16,20 @@ import { useOS } from '../context/OSContext';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import {
     USER_AUTHOR_ID,
+    deleteMomentNpc,
     deleteMomentPost,
+    deleteMomentPostsByAuthor,
     listMomentPosts,
+    listMomentNpcs,
     loadMomentSettings,
     newMomentId,
+    putMomentNpc,
     putMomentPost,
     saveMomentSettings,
     type MomentAuthor,
     type MomentComment,
     type MomentImageApiConfig,
+    type MomentNpc,
     type MomentPost,
     type MomentPostFrequency,
     type MomentSettings,
@@ -34,6 +39,9 @@ import { generateMomentImage } from '../utils/momentsImage';
 import {
     MOMENT_FREQUENCY_LABELS,
     generateMomentDraft,
+    generateMomentNpcs,
+    generateNpcMomentDraft,
+    generateNpcReactions,
     getDueCharacterIds,
     getNextFireAt,
     markAutoFired,
@@ -204,6 +212,7 @@ export default function MomentsApp() {
     const { closeApp, characters, userProfile, theme, apiConfig, apiPresets } = useOS();
     const { requestConfirm, confirmDialog } = useConfirmDialog();
     const [posts, setPosts] = useState<MomentPost[]>([]);
+    const [npcs, setNpcs] = useState<MomentNpc[]>([]);
     const [settings, setSettings] = useState<MomentSettings | null>(null);
     const [loading, setLoading] = useState(true);
     const [saving, setSaving] = useState(false);
@@ -238,6 +247,9 @@ export default function MomentsApp() {
     const [freqDraft, setFreqDraft] = useState<Record<string, MomentPostFrequency>>({});
     const [autoBusyId, setAutoBusyId] = useState('');
     const [autoError, setAutoError] = useState('');
+    const [npcBusyId, setNpcBusyId] = useState('');
+    const [npcStatus, setNpcStatus] = useState('');
+    const [npcError, setNpcError] = useState('');
     const autoRunningRef = useRef(false);
     const runAutoPostsRef = useRef<(charId?: string) => Promise<void>>(async () => {});
 
@@ -269,10 +281,15 @@ export default function MomentsApp() {
         let alive = true;
         (async () => {
             try {
-                const [loadedPosts, loadedSettings] = await Promise.all([listMomentPosts(), loadMomentSettings()]);
+                const [loadedPosts, loadedSettings, loadedNpcs] = await Promise.all([
+                    listMomentPosts(),
+                    loadMomentSettings(),
+                    listMomentNpcs(),
+                ]);
                 if (!alive) return;
                 setPosts(loadedPosts);
                 setSettings(loadedSettings);
+                setNpcs(loadedNpcs);
             } catch (error) {
                 console.error('[Moments] 加载失败', error);
             } finally {
@@ -438,11 +455,15 @@ export default function MomentsApp() {
         setSavingSettings(true);
         setApiError('');
         try {
-            // 只保留仍存在的角色，删掉的角色和「关闭」项不再占着配置。
+            // 只保留仍存在的角色和路人，删掉的、「关闭」的不再占着配置。
             const cleaned: Record<string, MomentPostFrequency> = {};
             for (const char of characters) {
                 const freq = freqDraft[char.id];
                 if (freq && freq !== 'off') cleaned[char.id] = freq;
+            }
+            for (const npc of npcs) {
+                const freq = freqDraft[npc.id];
+                if (freq && freq !== 'off') cleaned[npc.id] = freq;
             }
             const next = await saveMomentSettings({ frequencies: cleaned });
             setSettings(next);
@@ -453,6 +474,47 @@ export default function MomentsApp() {
             setApiError('自动发帖设置保存失败，请稍后重试');
         } finally {
             setSavingSettings(false);
+        }
+    };
+
+    const reactWithNpcs = async (post: MomentPost, owner: (typeof characters)[number]) => {
+        const sameOwner = npcs.filter(npc => npc.ownerCharacterId === owner.id);
+        const candidates = sameOwner.length > 0 ? sameOwner : npcs;
+        if (candidates.length === 0) return;
+        try {
+            const reactions = await generateNpcReactions(post.text, post.author.name, candidates, owner, apiConfig, apiPresets);
+            if (reactions.length === 0) return;
+            const likes = [...post.likes];
+            const comments = [...post.comments];
+            for (const reaction of reactions) {
+                const npc = candidates.find(item => item.name === reaction.name);
+                if (!npc) continue;
+                if (reaction.action === 'like') {
+                    if (!likes.some(like => like.id === npc.id)) {
+                        likes.push({ id: npc.id, name: npc.name, kind: 'npc' });
+                    }
+                } else if (reaction.text) {
+                    const target = reaction.replyTo
+                        ? [...comments].reverse().find(item => item.authorName === reaction.replyTo)
+                        : undefined;
+                    comments.push({
+                        id: newMomentId('cmt'),
+                        authorId: npc.id,
+                        authorName: npc.name,
+                        authorAvatar: npc.avatar,
+                        authorKind: 'npc',
+                        text: reaction.text,
+                        createdAt: Date.now(),
+                        ...(reaction.replyTo ? { replyToId: target?.id, replyToName: target?.authorName || reaction.replyTo } : {}),
+                    });
+                }
+            }
+            if (likes.length === post.likes.length && comments.length === post.comments.length) return;
+            const updated: MomentPost = { ...post, likes, comments };
+            await putMomentPost(updated);
+            setPosts(prev => prev.map(item => (item.id === updated.id ? updated : item)));
+        } catch (error) {
+            console.warn('[Moments] 路人互动失败', error);
         }
     };
 
@@ -470,24 +532,38 @@ export default function MomentsApp() {
         try {
             for (const charId of ids) {
                 const char = characters.find(item => item.id === charId);
-                if (!char) {
+                const npc = char ? undefined : npcs.find(item => item.id === charId);
+                if (!char && !npc) {
                     markAutoFired(charId);
                     continue;
                 }
+                const author: MomentAuthor = char
+                    ? { id: char.id, name: char.name, avatar: char.avatar || '', kind: 'character' }
+                    : { id: npc!.id, name: npc!.name, avatar: npc!.avatar, kind: 'npc' };
                 const recent = posts
                     .filter(post => post.author.id === charId)
                     .slice(0, 5)
                     .map(post => post.text)
                     .filter(Boolean);
                 try {
-                    const draft = await generateMomentDraft(char, userProfile, apiConfig, apiPresets, recent);
+                    let draft: { text: string; location?: string } | null = null;
+                    if (char) {
+                        draft = await generateMomentDraft(char, userProfile, apiConfig, apiPresets, recent);
+                    } else {
+                        const owner = characters.find(item => item.id === npc!.ownerCharacterId);
+                        if (!owner) {
+                            markAutoFired(charId);
+                            continue;
+                        }
+                        draft = await generateNpcMomentDraft(npc!, owner, userProfile, apiConfig, apiPresets, recent);
+                    }
                     if (!draft || recent.includes(draft.text)) {
                         markAutoFired(charId);
                         continue;
                     }
                     const post: MomentPost = {
                         id: newMomentId('moment'),
-                        author: { id: char.id, name: char.name, avatar: char.avatar || '', kind: 'character' },
+                        author,
                         text: draft.text,
                         images: [],
                         location: draft.location,
@@ -495,14 +571,18 @@ export default function MomentsApp() {
                         createdAt: Date.now(),
                         likes: [],
                         comments: [],
-                        source: 'character',
+                        source: author.kind === 'npc' ? 'npc' : 'character',
                     };
                     await putMomentPost(post);
                     setPosts(prev => [post, ...prev].sort((a, b) => b.createdAt - a.createdAt));
+                    const owner = char || characters.find(item => item.id === npc!.ownerCharacterId);
+                    if (owner && npcs.length > 0 && Math.random() < 0.75) {
+                        void reactWithNpcs(post, owner);
+                    }
                 } catch (error) {
-                    console.error('[Moments] 自动发帖失败', char.name, error);
+                    console.error('[Moments] 自动发帖失败', author.name, error);
                     if (onlyCharId) {
-                        setAutoError(`「${char.name}」发帖失败：${error instanceof Error ? error.message : '请检查角色 API'}`);
+                        setAutoError(`「${author.name}」发帖失败：${error instanceof Error ? error.message : '请检查角色 API'}`);
                     }
                 } finally {
                     markAutoFired(charId);
@@ -514,6 +594,86 @@ export default function MomentsApp() {
         }
     };
     runAutoPostsRef.current = runAutoPosts;
+
+    const generateNpcsForCharacter = async (char: (typeof characters)[number]) => {
+        if (npcBusyId) return;
+        setNpcBusyId(char.id);
+        setNpcError('');
+        setNpcStatus(`正在以「${char.name}」为灵感构思路人…`);
+        try {
+            const existingNames = [...npcs.map(npc => npc.name), char.name, userProfile.name || '我'];
+            const drafts = await generateMomentNpcs(char, 3, existingNames, apiConfig, apiPresets);
+            if (drafts.length === 0) {
+                setNpcStatus('没有生成出可用路人，换个角色再试试');
+                return;
+            }
+            const imageApi = settings?.imageApi;
+            const canDraw = Boolean(imageApi?.baseUrl && imageApi?.model);
+            const created: MomentNpc[] = [];
+            for (const draft of drafts) {
+                let avatar = '';
+                if (canDraw && imageApi) {
+                    setNpcStatus(`正在给「${draft.name}」生成头像…`);
+                    try {
+                        avatar = await generateMomentImage(
+                            imageApi,
+                            `人物头像特写，${draft.persona}，正脸，生活感，方形构图，清晰的五官`,
+                        );
+                    } catch (error) {
+                        console.warn('[Moments] 路人生成头像失败', error);
+                    }
+                }
+                const npc: MomentNpc = {
+                    id: newMomentId('npc'),
+                    ownerCharacterId: char.id,
+                    ownerCharacterName: char.name,
+                    name: draft.name,
+                    persona: draft.persona,
+                    avatar,
+                    createdAt: Date.now(),
+                };
+                await putMomentNpc(npc);
+                created.push(npc);
+            }
+            setNpcs(prev => [...prev, ...created]);
+            setNpcStatus(canDraw ? `已生成 ${created.length} 个路人和头像` : `已生成 ${created.length} 个路人（未配置生图，头像用名字首字）`);
+        } catch (error) {
+            console.error('[Moments] 生成路人失败', error);
+            setNpcError(error instanceof Error ? error.message : '生成路人失败，请稍后重试');
+        } finally {
+            setNpcBusyId('');
+        }
+    };
+
+    const removeNpc = async (npc: MomentNpc) => {
+        const confirmed = await requestConfirm({
+            title: `删除路人「${npc.name}」？`,
+            message: 'TA 发过的动态和互动会一起删除，无法恢复。',
+            confirmText: '删除',
+            variant: 'danger',
+        });
+        if (!confirmed) return;
+        try {
+            await deleteMomentPostsByAuthor(npc.id);
+            await deleteMomentNpc(npc.id);
+            setNpcs(prev => prev.filter(item => item.id !== npc.id));
+            setPosts(prev => prev.filter(post => post.author.id !== npc.id));
+            setFreqDraft(prev => {
+                const copy = { ...prev };
+                delete copy[npc.id];
+                return copy;
+            });
+            if (settings?.frequencies?.[npc.id]) {
+                const nextFreq = { ...settings.frequencies };
+                delete nextFreq[npc.id];
+                const next = await saveMomentSettings({ frequencies: nextFreq });
+                setSettings(next);
+            }
+        } catch (error) {
+            console.error('[Moments] 删除路人失败', error);
+            window.alert('删除路人失败，请稍后重试');
+        }
+    };
 
     useEffect(() => {
         if (loading) return;
@@ -906,6 +1066,68 @@ export default function MomentsApp() {
                             <button className="moments-primary" disabled={savingSettings} onClick={() => void saveAutoSettings()}>
                                 {savingSettings ? '保存中…' : '保存自动发帖'}
                             </button>
+
+                            <p className="moments-section-title">路人</p>
+                            <p className="moments-sheet-hint">
+                                从某个角色生成 3 个路人网友，配置了生图接口时会顺便给每个人生成头像。路人的发帖频率也在这里选，改完记得点上面的「保存自动发帖」。
+                            </p>
+                            {npcError && <p className="moments-sheet-error">{npcError}</p>}
+                            {npcStatus && <p className="moments-sheet-hint">{npcStatus}</p>}
+                            <div className="moments-npc-generate">
+                                {characters.map(char => (
+                                    <button
+                                        key={char.id}
+                                        className="moments-secondary"
+                                        disabled={Boolean(npcBusyId)}
+                                        onClick={() => void generateNpcsForCharacter(char)}
+                                    >
+                                        {npcBusyId === char.id ? '生成中…' : `从「${char.name}」生成`}
+                                    </button>
+                                ))}
+                            </div>
+                            {npcs.length > 0 && (
+                                <div className="moments-npc-list">
+                                    {npcs.map(npc => {
+                                        const freq = freqDraft[npc.id] || 'off';
+                                        const nextAt = getNextFireAt(npc.id);
+                                        const nextLabel = freq !== 'off' && nextAt
+                                            ? (nextAt <= Date.now() ? '待发' : `约 ${Math.max(1, Math.round((nextAt - Date.now()) / 60000))} 分钟后`)
+                                            : '';
+                                        return (
+                                            <div className="moments-npc-row" key={npc.id}>
+                                                <Avatar src={npc.avatar} name={npc.name} size={40} />
+                                                <div className="moments-npc-info">
+                                                    <div className="moments-npc-title">
+                                                        <span>{npc.name}</span>
+                                                        <small>来自 {npc.ownerCharacterName}{nextLabel ? ` · ${nextLabel}` : ''}</small>
+                                                    </div>
+                                                    <p>{npc.persona}</p>
+                                                    <div className="moments-npc-controls">
+                                                        <select
+                                                            value={freq}
+                                                            onChange={event => setFreqDraft(prev => ({ ...prev, [npc.id]: event.target.value as MomentPostFrequency }))}
+                                                        >
+                                                            {(['off', 'low', 'medium', 'high'] as MomentPostFrequency[]).map(value => (
+                                                                <option key={value} value={value}>{MOMENT_FREQUENCY_LABELS[value]}</option>
+                                                            ))}
+                                                        </select>
+                                                        <button
+                                                            className="moments-auto-now"
+                                                            disabled={autoBusyId === npc.id}
+                                                            onClick={() => void runAutoPosts(npc.id)}
+                                                        >
+                                                            {autoBusyId === npc.id ? '生成中' : '立即发'}
+                                                        </button>
+                                                        <button className="moments-npc-delete" onClick={() => void removeNpc(npc)}>
+                                                            删除
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

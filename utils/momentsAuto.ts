@@ -2,7 +2,7 @@ import type { APIConfig, ApiPreset, CharacterProfile, UserProfile } from '../typ
 import { fetchLlm } from './anthropicApi';
 import { resolveDialogueApi } from './characterApi';
 import { extractContent, safeResponseJson } from './safeApi';
-import type { MomentPostFrequency } from './moments';
+import type { MomentNpc, MomentPostFrequency } from './moments';
 
 /**
  * 角色自动发帖。
@@ -214,4 +214,249 @@ ${persona || `（没有更多设定，按「${char.name}」这个名字自然发
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await safeResponseJson(res);
     return parseDraft(extractContent(data));
+}
+
+function parseJsonArray(content: string): unknown[] {
+    const raw = content.trim()
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/, '')
+        .trim();
+    const match = raw.match(/\[[\s\S]*\]/);
+    if (!match) return [];
+    try {
+        const parsed = JSON.parse(match[0]);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+/** 让归属角色帮忙构思几个朋友圈路人。只出名字和人设，头像由调用方走生图接口。 */
+export async function generateMomentNpcs(
+    owner: CharacterProfile,
+    count: number,
+    existingNames: string[],
+    globalApi: APIConfig,
+    presets: readonly ApiPreset[] = [],
+): Promise<Array<{ name: string; persona: string }>> {
+    const api = resolveDialogueApi(globalApi, owner, undefined, presets);
+    const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl || !api.model) throw new Error('这个角色没有可用的对话 API');
+
+    const persona = [owner.description, owner.systemPrompt, owner.worldview]
+        .filter(Boolean)
+        .join('\n')
+        .slice(0, 2200);
+    const existing = existingNames.filter(Boolean).slice(0, 30);
+    const prompt = `你在为角色「${owner.name}」的世界构思朋友圈里的路人网友。
+
+## 角色与世界观
+${persona || `（按「${owner.name}」这个名字自然发挥）`}
+
+## 要求
+- 生成 ${count} 个真实感很强的普通人，可以是「${owner.name}」的同事、邻居、同学、网友、常去的店老板等，也可以是互不相识的陌生网友。
+- 名字像真实的中文姓名或网名，不要重复已有名字：${existing.length ? existing.join('、') : '（暂无）'}
+- 不要用「${owner.name}」本人或用户的名字。
+- 每个人一句话人设（20~60 字），写清身份、性格，以及和「${owner.name}」大概是什么关系。
+
+## 输出格式
+只输出 JSON 数组，不要代码围栏、不要额外说明：
+[{"name":"名字","persona":"一句话人设"}]`;
+
+    const res = await fetchLlm(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(api.apiKey ? { Authorization: `Bearer ${api.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+            model: api.model,
+            messages: [
+                { role: 'system', content: '你在为故事世界设计真实感强的普通人。只输出要求的 JSON 数组。' },
+                { role: 'user', content: prompt },
+            ],
+            temperature: 0.9,
+            max_tokens: 700,
+            stream: false,
+        }),
+        __sullyMeta: {
+            appId: 'moments',
+            appName: '朋友圈',
+            charId: owner.id,
+            charName: owner.name,
+            purpose: '生成路人',
+        },
+    } as RequestInit);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const arr = parseJsonArray(extractContent(await safeResponseJson(res)));
+    const seen = new Set(existingNames.map(name => name.trim()).filter(Boolean));
+    const out: Array<{ name: string; persona: string }> = [];
+    for (const item of arr) {
+        const record = item as { name?: unknown; persona?: unknown };
+        const name = String(record?.name ?? '').trim().slice(0, 20);
+        const text = String(record?.persona ?? '').trim().slice(0, 120);
+        if (!name || !text || seen.has(name)) continue;
+        seen.add(name);
+        out.push({ name, persona: text });
+        if (out.length >= count) break;
+    }
+    return out;
+}
+
+/** 路人按自己的人设发一条朋友圈，使用归属角色的对话 API。 */
+export async function generateNpcMomentDraft(
+    npc: MomentNpc,
+    owner: CharacterProfile,
+    user: UserProfile,
+    globalApi: APIConfig,
+    presets: readonly ApiPreset[] = [],
+    recentTexts: string[] = [],
+): Promise<{ text: string; location?: string } | null> {
+    const api = resolveDialogueApi(globalApi, owner, undefined, presets);
+    const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl || !api.model) throw new Error('归属角色没有可用的对话 API');
+
+    const userName = user?.name?.trim() || '对方';
+    const recent = recentTexts.filter(Boolean).slice(0, 5);
+    const prompt = `你在扮演朋友圈里的一个普通网友「${npc.name}」。
+
+## 你的人设
+${npc.persona}
+
+## 你的朋友圈
+你认识「${owner.name}」，也和用户「${userName}」在同一个朋友圈里，但你们不一定熟。
+现在你要发一条自己的朋友圈动态。
+
+## 写作要求
+- 完全用「${npc.name}」的第一人称口吻，像一个普通网友随手记录生活。
+- 1~3 句，口语化，有具体的生活细节、吐槽或小情绪，不要写成小说。
+- 不要提到 AI、模型、提示词，不要用「作为一个…」这类出戏的表达。
+- 有时可以带一个自然的地点；没有就留空。
+- 不要和最近发过的动态重复：${recent.length ? recent.join(' / ') : '（还没有发过）'}
+
+## 输出格式
+只输出一个 JSON 对象，不要代码围栏、不要额外说明：
+{"text":"动态正文","location":"地点或空字符串"}`;
+
+    const res = await fetchLlm(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(api.apiKey ? { Authorization: `Bearer ${api.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+            model: api.model,
+            messages: [
+                { role: 'system', content: '你是一个普通网友，正在随手发朋友圈。只输出要求的 JSON。' },
+                { role: 'user', content: prompt },
+            ],
+            temperature: 0.95,
+            max_tokens: 400,
+            stream: false,
+        }),
+        __sullyMeta: {
+            appId: 'moments',
+            appName: '朋友圈',
+            charId: owner.id,
+            charName: npc.name,
+            purpose: '路人发帖',
+        },
+    } as RequestInit);
+
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return parseDraft(extractContent(await safeResponseJson(res)));
+}
+
+export interface MomentNpcReaction {
+    name: string;
+    action: 'like' | 'comment';
+    text?: string;
+    /** 想回复谁：同批另一位路人的名字，或帖子作者的名字。 */
+    replyTo?: string;
+}
+
+/** 让几位路人看完一条动态后决定点赞还是留言；同一批里可以互相接话。 */
+export async function generateNpcReactions(
+    postText: string,
+    postAuthorName: string,
+    npcs: MomentNpc[],
+    owner: CharacterProfile,
+    globalApi: APIConfig,
+    presets: readonly ApiPreset[] = [],
+): Promise<MomentNpcReaction[]> {
+    if (npcs.length === 0) return [];
+    const api = resolveDialogueApi(globalApi, owner, undefined, presets);
+    const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl || !api.model) return [];
+
+    const roster = npcs.slice(0, 12).map(npc => `- ${npc.name}：${npc.persona}`).join('\n');
+    const prompt = `朋友圈里刚出现了一条动态：
+
+作者：${postAuthorName}
+正文：${postText || '（只有图片）'}
+
+你可以从下面这些路人里挑 1~3 位，让他们看到这条动态后做出反应：
+
+${roster}
+
+## 要求
+- 只使用上面名单里的名字，不要编新名字。
+- 每个人最多一个动作：点赞（like）或留言（comment）。
+- 留言要像普通网友：5~40 字，口语化，可以吐槽、接梗、追问、表示赞同或不同意见。
+- 可以有人回复另一个人（replyTo 填对方名字），形成一两句互相接话；也可以只评论作者。
+- 不是每个人都要说话，可以只点赞。
+
+## 输出格式
+只输出 JSON 数组，不要代码围栏、不要额外说明：
+[{"name":"路人名","action":"like","replyTo":""},{"name":"另一个路人","action":"comment","text":"留言内容","replyTo":"作者名或另一位路人名"}]`;
+
+    const res = await fetchLlm(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(api.apiKey ? { Authorization: `Bearer ${api.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+            model: api.model,
+            messages: [
+                { role: 'system', content: '你在模拟朋友圈里的普通网友反应。只输出要求的 JSON 数组。' },
+                { role: 'user', content: prompt },
+            ],
+            temperature: 0.9,
+            max_tokens: 400,
+            stream: false,
+        }),
+        __sullyMeta: {
+            appId: 'moments',
+            appName: '朋友圈',
+            charId: owner.id,
+            charName: owner.name,
+            purpose: '路人互动',
+        },
+    } as RequestInit);
+    if (!res.ok) return [];
+
+    const arr = parseJsonArray(extractContent(await safeResponseJson(res)));
+    const byName = new Map(npcs.map(npc => [npc.name, npc]));
+    const used = new Set<string>();
+    const out: MomentNpcReaction[] = [];
+    for (const item of arr) {
+        const record = item as { name?: unknown; action?: unknown; text?: unknown; replyTo?: unknown };
+        const name = String(record?.name ?? '').trim();
+        const action = String(record?.action ?? '').trim().toLowerCase();
+        if (!byName.has(name) || used.has(name)) continue;
+        if (action !== 'like' && action !== 'comment') continue;
+        const text = String(record?.text ?? '').trim().slice(0, 120);
+        if (action === 'comment' && !text) continue;
+        used.add(name);
+        out.push({
+            name,
+            action,
+            ...(text ? { text } : {}),
+            ...(String(record?.replyTo ?? '').trim() ? { replyTo: String(record.replyTo).trim() } : {}),
+        });
+        if (out.length >= 3) break;
+    }
+    return out;
 }

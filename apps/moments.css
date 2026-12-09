@@ -687,3 +687,47 @@
     color: var(--m-blue);
     font-size: 12px;
 }
+.moments-npc-generate {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+.moments-npc-generate .moments-secondary { flex: 1 1 45%; padding: 9px; font-size: 13px; }
+.moments-npc-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.moments-npc-row {
+    display: flex;
+    gap: 10px;
+    padding: 10px;
+    border: 1px solid var(--m-line);
+    border-radius: 9px;
+}
+.moments-npc-info { flex: 1; min-width: 0; }
+.moments-npc-title { display: flex; align-items: baseline; gap: 8px; }
+.moments-npc-title span { font-size: 14px; font-weight: 500; }
+.moments-npc-title small { color: var(--m-muted); font-size: 11px; }
+.moments-npc-info p { margin: 4px 0 8px; color: var(--m-muted); font-size: 12px; line-height: 1.5; }
+.moments-npc-controls { display: flex; align-items: center; gap: 6px; }
+.moments-npc-controls select {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid var(--m-line);
+    background: var(--m-social);
+    font-size: 12px;
+    outline: none;
+}
+.moments-npc-delete {
+    flex-shrink: 0;
+    padding: 6px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--m-line);
+    color: #e8534a;
+    font-size: 12px;
+}
