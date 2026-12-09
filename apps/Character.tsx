@@ -193,12 +193,21 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
   // 云端清理失败后重试时要沿用用户刚才勾选的世界书，不能用空列表再删一次。
   const pendingDeleteWorldbookIdsRef = useRef<string[] | undefined>(undefined);
   // 只有「角色卡导入时创建」的书才允许连带删除；用户自建 / 公共库的书没有 cardOwnerId，永远不动。
+  // 按整本世界书（category）合并，界面只显示书名；勾选后删除该书下全部词条。
   const ownedWorldbookCandidates = (charId: string) => {
-      const owned = new Set(worldbooks.filter(book => book.cardOwnerId === charId).map(book => book.id));
+      const owned = worldbooks.filter(book => book.cardOwnerId === charId);
       const target = characters.find(char => char.id === charId);
-      return (target?.mountedWorldbooks || [])
-          .filter(book => owned.has(book.id))
-          .map(book => ({ id: book.id, title: book.title || '未命名设定' }));
+      const mountedIds = new Set((target?.mountedWorldbooks || []).map(book => book.id));
+      const groups = new Map<string, { key: string; title: string; ids: string[] }>();
+      owned.forEach(book => {
+          const category = (book.category || '').trim();
+          const key = category ? `book:${category}` : `entry:${book.id}`;
+          const existing = groups.get(key);
+          if (existing) existing.ids.push(book.id);
+          else groups.set(key, { key, title: category || book.title || '未命名设定', ids: [book.id] });
+      });
+      // 至少有一个词条还挂在这个角色上，才把这本书列出来。
+      return [...groups.values()].filter(group => group.ids.some(id => mountedIds.has(id)));
   };
   const worldbookDeleteCandidates = worldbookDeletePrompt ? ownedWorldbookCandidates(worldbookDeletePrompt.charId) : [];
   // 删除要先 await 云端任务取消（名下有 amsg2 任务时），期间锁住按钮防连点。
@@ -1129,7 +1138,7 @@ ${isInitialGeneration ? `
       if (isDeleting) return;
       const candidates = ownedWorldbookCandidates(targetId);
       if (candidates.length > 0) {
-          setWorldbookDeleteChecked(new Set(candidates.map(book => book.id)));
+          setWorldbookDeleteChecked(new Set(candidates.map(book => book.key)));
           setWorldbookDeletePrompt({
               charId: targetId,
               charName: characters.find(char => char.id === targetId)?.name || '这个角色',
@@ -2390,7 +2399,10 @@ ${isInitialGeneration ? `
                         const prompt = worldbookDeletePrompt;
                         if (!prompt || isDeleting) return;
                         setWorldbookDeletePrompt(null);
-                        void runDeleteCharacter(prompt.charId, false, [...worldbookDeleteChecked]);
+                        const checkedIds = worldbookDeleteCandidates
+                            .filter(book => worldbookDeleteChecked.has(book.key))
+                            .flatMap(book => book.ids);
+                        void runDeleteCharacter(prompt.charId, false, checkedIds);
                     }}
                     className="flex-1 py-3 bg-red-500 text-white font-bold rounded-2xl shadow-lg shadow-red-200"
                 >断开连接</button>
@@ -2403,11 +2415,11 @@ ${isInitialGeneration ? `
                 <p className="text-xs text-slate-400 leading-relaxed mb-2">这个角色卡自带的世界书，勾选的会一起删除；取消勾选则保留在世界书库里。</p>
                 {worldbookDeleteCandidates.map(book => (
                     <Checkbox
-                        key={book.id}
-                        checked={worldbookDeleteChecked.has(book.id)}
+                        key={book.key}
+                        checked={worldbookDeleteChecked.has(book.key)}
                         onChange={next => setWorldbookDeleteChecked(prev => {
                             const nextSet = new Set(prev);
-                            if (next) nextSet.add(book.id); else nextSet.delete(book.id);
+                            if (next) nextSet.add(book.key); else nextSet.delete(book.key);
                             return nextSet;
                         })}
                         label={<span className="text-sm text-slate-700 break-all">{book.title}</span>}
