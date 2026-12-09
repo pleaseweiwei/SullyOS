@@ -1859,7 +1859,22 @@ ${isInitialGeneration ? `
                                    <p className="text-[10px] text-slate-400">从 ElevenLabs Voices / Voice Library 复制 Voice ID；也可直接粘贴含 voiceId 的页面链接。设置里语音选 ElevenLabs 后使用，与 MiniMax、鱼声音色分别保存。</p>
                                </div>
 
-                               {/* 语速：三家 TTS 共用 voiceProfile.speed */}
+                               {/* OpenAI 兼容 TTS 音色：留空用设置页的默认音色。 */}
+                               <div className="rounded-2xl border border-primary/20 bg-primary/5 p-2.5 space-y-1.5">
+                                   <div className="text-[10px] font-bold text-primary uppercase tracking-widest">OpenAI 兼容音色</div>
+                                   <input
+                                       value={formData.voiceProfile?.openAiVoice || ''}
+                                       onChange={(e) => handleChange('voiceProfile', {
+                                           ...(formData.voiceProfile || {}),
+                                           openAiVoice: e.target.value,
+                                       })}
+                                       className="w-full bg-white rounded-2xl px-3 py-2 text-xs border border-slate-200"
+                                       placeholder="alloy / nova / shimmer…（留空用默认音色）"
+                                   />
+                                   <p className="text-[10px] text-slate-400">设置里语音选「OpenAI 兼容」后生效。这里留空时使用设置页填写的默认音色，与其他引擎的音色分别保存。</p>
+                               </div>
+
+                               {/* 语速：各 TTS 共用 voiceProfile.speed */}
                                <div className="space-y-1 pt-1">
                                    <div className="flex items-center justify-between">
                                        <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">语速</label>

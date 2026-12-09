@@ -62,6 +62,7 @@ import { getLuckinToken, setLuckinToken as saveLuckinToken, isLuckinEnabled, set
 import { consumeProxyWorkerSettingsFocus, getProxyWorkerUrl, setProxyWorkerUrl, DEFAULT_PROXY_WORKER } from '../utils/proxyWorker';
 import { VOICE_ACTING_GUIDE } from '../utils/minimaxTts';
 import { FISH_VOICE_ACTING_GUIDE } from '../utils/fishAudioTts';
+import { DEFAULT_OPENAI_TTS_BASE_URL, DEFAULT_OPENAI_TTS_MODEL, DEFAULT_OPENAI_TTS_VOICE, OPENAI_TTS_MODELS, OPENAI_TTS_VOICES, OPENAI_VOICE_ACTING_GUIDE } from '../utils/openAiTts';
 import { DoubaoSpeechSettings, useDoubaoSpeechDraft } from '../components/settings/DoubaoSpeechSettings';
 import { COMPANION_VIDEO_PROVIDERS, videoProfilePatch, type CompanionVideoProvider } from '../utils/companion/videoProviders';
 import { CompanionVideoSettings } from '../components/companion/CompanionVideoSettings';
@@ -656,7 +657,7 @@ const Settings: React.FC = () => {
   );
   const [localAceStepKey, setLocalAceStepKey] = useState(apiConfig.aceStepApiKey || '');
   const [localTtsProvider, setLocalTtsProvider] = useState<TtsProvider>(
-    apiConfig.ttsProvider === 'fishaudio' || apiConfig.ttsProvider === 'elevenlabs'
+    apiConfig.ttsProvider === 'fishaudio' || apiConfig.ttsProvider === 'elevenlabs' || apiConfig.ttsProvider === 'openai'
       ? apiConfig.ttsProvider
       : 'minimax'
   );
@@ -670,10 +671,15 @@ const Settings: React.FC = () => {
   const [localElevenLabsSimilarityBoost, setLocalElevenLabsSimilarityBoost] = useState(apiConfig.elevenLabsSimilarityBoost ?? 0.8);
   const [localElevenLabsStyle, setLocalElevenLabsStyle] = useState(apiConfig.elevenLabsStyle ?? 0);
   const [localElevenLabsUseSpeakerBoost, setLocalElevenLabsUseSpeakerBoost] = useState(apiConfig.elevenLabsUseSpeakerBoost === true);
+  const [localOpenAiTtsBaseUrl, setLocalOpenAiTtsBaseUrl] = useState(apiConfig.openAiTtsBaseUrl || DEFAULT_OPENAI_TTS_BASE_URL);
+  const [localOpenAiTtsKey, setLocalOpenAiTtsKey] = useState(apiConfig.openAiTtsApiKey || '');
+  const [localOpenAiTtsModel, setLocalOpenAiTtsModel] = useState(apiConfig.openAiTtsModel || DEFAULT_OPENAI_TTS_MODEL);
+  const [localOpenAiTtsVoice, setLocalOpenAiTtsVoice] = useState(apiConfig.openAiTtsVoice || DEFAULT_OPENAI_TTS_VOICE);
   // 自定义语音表演指南（留空 → 用内置默认）。按服务商分别保存。
   const [localVoicePromptMinimax, setLocalVoicePromptMinimax] = useState(apiConfig.voicePrompts?.minimax || '');
   const [localVoicePromptFish, setLocalVoicePromptFish] = useState(apiConfig.voicePrompts?.fishaudio || '');
   const [localVoicePromptElevenLabs, setLocalVoicePromptElevenLabs] = useState(apiConfig.voicePrompts?.elevenlabs || '');
+  const [localVoicePromptOpenAi, setLocalVoicePromptOpenAi] = useState(apiConfig.voicePrompts?.openai || '');
   const [localVoicePromptDate, setLocalVoicePromptDate] = useState(apiConfig.voicePrompts?.dateVoice || '');
   const [showAceStepGuide, setShowAceStepGuide] = useState(false);
   const [otherStatusMsg, setOtherStatusMsg] = useState('');
@@ -1172,7 +1178,7 @@ const Settings: React.FC = () => {
       setLocalMiniMaxRegion(apiConfig.minimaxRegion === 'overseas' ? 'overseas' : 'domestic');
       setLocalAceStepKey(apiConfig.aceStepApiKey || '');
       setLocalTtsProvider(
-          apiConfig.ttsProvider === 'fishaudio' || apiConfig.ttsProvider === 'elevenlabs'
+          apiConfig.ttsProvider === 'fishaudio' || apiConfig.ttsProvider === 'elevenlabs' || apiConfig.ttsProvider === 'openai'
               ? apiConfig.ttsProvider
               : 'minimax'
       );
@@ -1185,17 +1191,23 @@ const Settings: React.FC = () => {
       setLocalElevenLabsSimilarityBoost(apiConfig.elevenLabsSimilarityBoost ?? 0.8);
       setLocalElevenLabsStyle(apiConfig.elevenLabsStyle ?? 0);
       setLocalElevenLabsUseSpeakerBoost(apiConfig.elevenLabsUseSpeakerBoost === true);
+      setLocalOpenAiTtsBaseUrl(apiConfig.openAiTtsBaseUrl || DEFAULT_OPENAI_TTS_BASE_URL);
+      setLocalOpenAiTtsKey(apiConfig.openAiTtsApiKey || '');
+      setLocalOpenAiTtsModel(apiConfig.openAiTtsModel || DEFAULT_OPENAI_TTS_MODEL);
+      setLocalOpenAiTtsVoice(apiConfig.openAiTtsVoice || DEFAULT_OPENAI_TTS_VOICE);
       setLocalVoicePromptMinimax(apiConfig.voicePrompts?.minimax || '');
       setLocalVoicePromptFish(apiConfig.voicePrompts?.fishaudio || '');
       setLocalVoicePromptElevenLabs(apiConfig.voicePrompts?.elevenlabs || '');
+      setLocalVoicePromptOpenAi(apiConfig.voicePrompts?.openai || '');
       setLocalVoicePromptDate(apiConfig.voicePrompts?.dateVoice || '');
   }, [
       apiConfig.minimaxApiKey, apiConfig.minimaxGroupId, apiConfig.minimaxRegion, apiConfig.aceStepApiKey,
       apiConfig.ttsProvider, apiConfig.sttProvider, apiConfig.fishAudioApiKey, apiConfig.fishAudioModel,
       apiConfig.elevenLabsApiKey, apiConfig.elevenLabsModel, apiConfig.elevenLabsStability,
       apiConfig.elevenLabsSimilarityBoost, apiConfig.elevenLabsStyle, apiConfig.elevenLabsUseSpeakerBoost,
+      apiConfig.openAiTtsBaseUrl, apiConfig.openAiTtsApiKey, apiConfig.openAiTtsModel, apiConfig.openAiTtsVoice,
       apiConfig.voicePrompts?.minimax, apiConfig.voicePrompts?.fishaudio,
-      apiConfig.voicePrompts?.elevenlabs, apiConfig.voicePrompts?.dateVoice,
+      apiConfig.voicePrompts?.elevenlabs, apiConfig.voicePrompts?.openai, apiConfig.voicePrompts?.dateVoice,
   ]);
 
   // 当前生效的是哪条预设 —— 按已保存的配置反查，不额外记状态。
@@ -1507,6 +1519,10 @@ const Settings: React.FC = () => {
       sttProvider: localSttProvider,
       fishAudioApiKey: localFishKey,
       fishAudioModel: localFishModel,
+      openAiTtsBaseUrl: localOpenAiTtsBaseUrl,
+      openAiTtsApiKey: localOpenAiTtsKey,
+      openAiTtsModel: localOpenAiTtsModel,
+      openAiTtsVoice: localOpenAiTtsVoice,
       elevenLabsApiKey: localElevenLabsKey,
       elevenLabsModel: localElevenLabsModel,
       elevenLabsStability: localElevenLabsStability,
@@ -1517,6 +1533,7 @@ const Settings: React.FC = () => {
         minimax: localVoicePromptMinimax.trim() ? localVoicePromptMinimax : undefined,
         fishaudio: localVoicePromptFish.trim() ? localVoicePromptFish : undefined,
         elevenlabs: localVoicePromptElevenLabs.trim() ? localVoicePromptElevenLabs : undefined,
+        openai: localVoicePromptOpenAi.trim() ? localVoicePromptOpenAi : undefined,
         dateVoice: localVoicePromptDate.trim() ? localVoicePromptDate : undefined,
       },
       ...overrides,
@@ -1593,7 +1610,10 @@ const Settings: React.FC = () => {
   const selectTtsProvider = (provider: TtsProvider) => {
     setLocalTtsProvider(provider);
     updateApiConfig(buildOtherApiConfig({ ttsProvider: provider }));
-    const providerLabel = provider === 'fishaudio' ? '鱼声 Fish' : provider === 'elevenlabs' ? 'ElevenLabs' : 'MiniMax';
+    const providerLabel = provider === 'fishaudio' ? '鱼声 Fish'
+      : provider === 'elevenlabs' ? 'ElevenLabs'
+        : provider === 'openai' ? 'OpenAI 兼容'
+          : 'MiniMax';
     addToast(`语音生成已切到 ${providerLabel}`, 'success');
   };
 
@@ -3123,6 +3143,56 @@ const Settings: React.FC = () => {
                             </div>
                             <div className="mt-3">{renderVoicePrompt('elevenlabs', 'ElevenLabs 语音提示词', '聊天和电话使用 ElevenLabs 时的语音表演指南。内置模板随模型切换。',
                                 localVoicePromptElevenLabs, setLocalVoicePromptElevenLabs, getElevenLabsVoiceActingGuide(localElevenLabsModel))}</div>
+                        </div>
+                    ),
+                    openai: (
+                        <div className="group space-y-3">
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">接口地址</label>
+                                <ApiInput type="text" value={localOpenAiTtsBaseUrl}
+                                    onChange={(e) => { setLocalOpenAiTtsBaseUrl(e.target.value); scheduleOtherApisAutoSave({ openAiTtsBaseUrl: e.target.value }); }}
+                                    onBlur={() => commitOtherApisNow()}
+                                    placeholder="https://api.openai.com/v1"
+                                    className="w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all" />
+                                <p className="text-[11px] text-slate-400 mt-1 pl-1">填到 /v1 即可，会自动补上 /audio/speech；也支持已经填全的兼容中转地址。</p>
+                            </div>
+
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">API Key</label>
+                                <ApiSecretInput name="openai-tts-key" value={localOpenAiTtsKey}
+                                    onApply={next => { setLocalOpenAiTtsKey(next); commitOtherApisNow({ openAiTtsApiKey: next }); }}
+                                    placeholder="sk-..."
+                                    className="w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all" />
+                                <p className="text-[11px] text-slate-400 mt-1 pl-1">和生图、对话的 Key 分开存，换生图接口不会影响语音。浏览器会直连接口，请确认你的中转允许跨域。</p>
+                            </div>
+
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">模型</label>
+                                <input list="openai-tts-models" value={localOpenAiTtsModel}
+                                    onChange={(e) => { setLocalOpenAiTtsModel(e.target.value); scheduleOtherApisAutoSave({ openAiTtsModel: e.target.value }); }}
+                                    onBlur={() => commitOtherApisNow()}
+                                    placeholder="tts-1 / tts-1-hd / gpt-4o-mini-tts"
+                                    className="w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all" />
+                                <datalist id="openai-tts-models">
+                                    {OPENAI_TTS_MODELS.map(item => <option key={item} value={item} />)}
+                                </datalist>
+                            </div>
+
+                            <div>
+                                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1.5 block pl-1">默认音色</label>
+                                <input list="openai-tts-voices" value={localOpenAiTtsVoice}
+                                    onChange={(e) => { setLocalOpenAiTtsVoice(e.target.value); scheduleOtherApisAutoSave({ openAiTtsVoice: e.target.value }); }}
+                                    onBlur={() => commitOtherApisNow()}
+                                    placeholder="alloy / nova / shimmer…"
+                                    className="w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all" />
+                                <datalist id="openai-tts-voices">
+                                    {OPENAI_TTS_VOICES.map(item => <option key={item} value={item} />)}
+                                </datalist>
+                                <p className="text-[11px] text-slate-400 mt-1 pl-1">角色可以在「角色 → 语音」单独覆盖音色；留空就用这里的默认值。</p>
+                            </div>
+
+                            <div>{renderVoicePrompt('openai', 'OpenAI 语音提示词', '聊天和电话使用 OpenAI 兼容语音时的表演指南。它不支持 Audio Tags，内置模板会要求模型不要输出标签。',
+                                localVoicePromptOpenAi, setLocalVoicePromptOpenAi, OPENAI_VOICE_ACTING_GUIDE)}</div>
                         </div>
                     ),
                 }} />

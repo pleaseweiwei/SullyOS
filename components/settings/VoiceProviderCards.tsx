@@ -6,6 +6,7 @@ const providers = [
   { id: 'fishaudio', name: '鱼声 Fish Audio' },
   { id: 'minimax', name: 'MiniMax' },
   { id: 'elevenlabs', name: 'ElevenLabs' },
+  { id: 'openai', name: 'OpenAI 兼容' },
 ] as const;
 
 export default function VoiceProviderCards({ selected, onSelect, panels, requested }: {

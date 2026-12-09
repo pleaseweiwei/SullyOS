@@ -1,5 +1,5 @@
 /**
- * TTS 服务商路由：按 apiConfig.ttsProvider 分发到 MiniMax、鱼声 Fish Audio 或 ElevenLabs。
+ * TTS 服务商路由：按 apiConfig.ttsProvider 分发到 MiniMax、鱼声 Fish Audio、ElevenLabs 或 OpenAI 兼容语音。
  *
  * 聊天语音条（Chat）、约会（DateSession）直接用这里的 synthesizeSpeech(Detailed)，
  * 不必关心底层是哪家。CallApp 因为要做分句流式 + 缓存键对齐，单独在自己内部分支。
@@ -24,6 +24,13 @@ import { cleanTextForTts, cleanVoiceMarkupForDisplay } from './minimaxTts';
 import { cleanTextForTtsFish, resolveFishAudioApiKey, stripFishMarkupForDisplay } from './fishAudioTts';
 import { resolveMiniMaxApiKey } from './minimaxApiKey';
 import { supportsElevenLabsAudioTags } from './elevenLabsModels';
+import {
+  cleanTextForTtsOpenAi,
+  resolveOpenAiTtsApiKey,
+  resolveOpenAiTtsVoice,
+  stripOpenAiMarkupForDisplay,
+  synthesizeSpeechOpenAiDetailed,
+} from './openAiTts';
 
 export type { TtsResult };
 
@@ -58,6 +65,9 @@ export async function synthesizeSpeechDetailed(
   if (provider === 'elevenlabs') {
     return synthesizeSpeechElevenLabsDetailed(text, char, apiConfig, options);
   }
+  if (provider === 'openai') {
+    return synthesizeSpeechOpenAiDetailed(text, char, apiConfig, options);
+  }
   return minimaxSynthesizeDetailed(text, char, apiConfig, options);
 }
 
@@ -83,6 +93,7 @@ export const characterHasVoice = (char: CharacterProfile, apiConfig: APIConfig):
     return !!vp?.fishReferenceId;
   }
   if (provider === 'elevenlabs') return !!normalizeElevenLabsVoiceId(vp?.elevenLabsVoiceId);
+  if (provider === 'openai') return !!resolveOpenAiTtsVoice(apiConfig, char);
   return !!(vp?.voiceId || (vp?.timberWeights && vp.timberWeights.length > 0));
 };
 
@@ -92,6 +103,7 @@ export const canSynthesizeSpeech = (char: CharacterProfile, apiConfig: APIConfig
   const provider = resolveTtsProvider(apiConfig);
   if (provider === 'fishaudio') return !!resolveFishAudioApiKey(apiConfig);
   if (provider === 'elevenlabs') return !!resolveElevenLabsApiKey(apiConfig);
+  if (provider === 'openai') return !!resolveOpenAiTtsApiKey(apiConfig);
   return !!resolveMiniMaxApiKey(apiConfig);
 };
 
@@ -100,6 +112,7 @@ export const cleanTextForTtsProvider = (text: string, apiConfig: APIConfig): str
   const provider = resolveTtsProvider(apiConfig);
   if (provider === 'fishaudio') return cleanTextForTtsFish(text);
   if (provider === 'elevenlabs') return cleanTextForTtsElevenLabs(text, resolveElevenLabsModel(apiConfig));
+  if (provider === 'openai') return cleanTextForTtsOpenAi(text);
   return cleanTextForTts(text);
 };
 
@@ -107,9 +120,12 @@ export const stripTtsMarkupForDisplay = (text: string, apiConfig: APIConfig): st
   const provider = resolveTtsProvider(apiConfig);
   if (provider === 'fishaudio') return stripFishMarkupForDisplay(text);
   if (provider === 'elevenlabs') return stripElevenLabsMarkupForDisplay(text, resolveElevenLabsModel(apiConfig));
+  if (provider === 'openai') return stripOpenAiMarkupForDisplay(text);
   return cleanVoiceMarkupForDisplay(text);
 };
 
-/** Fish / ElevenLabs 的清洗器需要看到原始 inline cue；MiniMax 使用已消毒的 speech。 */
-export const providerUsesRawVoiceMarkup = (apiConfig: APIConfig): boolean =>
-  resolveTtsProvider(apiConfig) !== 'minimax';
+/** Fish / ElevenLabs 的清洗器需要看到原始 inline cue；MiniMax / OpenAI 使用已消毒的 speech。 */
+export const providerUsesRawVoiceMarkup = (apiConfig: APIConfig): boolean => {
+  const provider = resolveTtsProvider(apiConfig);
+  return provider === 'fishaudio' || provider === 'elevenlabs';
+};

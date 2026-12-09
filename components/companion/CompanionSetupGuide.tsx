@@ -15,7 +15,7 @@ import { CompanionApiTest } from './CompanionApiTest';
 
 export type CompanionService = 'dialogue' | 'video' | 'stt' | 'voice';
 export const serviceTitles = { dialogue: '对话模型', video: '视频理解', stt: '语音识别', voice: '角色语音' } as const;
-const voiceKeyFields = { minimax: 'minimaxApiKey', fishaudio: 'fishAudioApiKey', elevenlabs: 'elevenLabsApiKey' } as const;
+const voiceKeyFields = { minimax: 'minimaxApiKey', fishaudio: 'fishAudioApiKey', elevenlabs: 'elevenLabsApiKey', openai: 'openAiTtsApiKey' } as const;
 
 export function CompanionSetupGuide({ service, char, api, canListen, navigate, save, imageMode, changeImageMode, beforeTest }: {
   service: CompanionService; char?: CharacterProfile; api: APIConfig; canListen: boolean;

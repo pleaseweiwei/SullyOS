@@ -136,7 +136,7 @@ function CompanionCall({ archive, char, returnToPartners, user, api: storedApi, 
   const [demoLanguage, setDemoLanguage] = useState(char.callVoiceLang || '');
   const language = saveLanguage ? char.callVoiceLang || '' : demoLanguage;
   const languageRef = useRef(language); languageRef.current = language;
-  const ttsName = { fishaudio: '鱼声 Fish Audio', minimax: 'MiniMax', elevenlabs: 'ElevenLabs' }[resolveTtsProvider(api)];
+  const ttsName = { fishaudio: '鱼声 Fish Audio', minimax: 'MiniMax', elevenlabs: 'ElevenLabs', openai: 'OpenAI 兼容' }[resolveTtsProvider(api)];
   const [introOpen, setIntroOpen] = useState(() => {
     if (initialView === 'tools') return false;
     try { return localStorage.getItem(introKey) !== 'seen'; } catch { return true; }

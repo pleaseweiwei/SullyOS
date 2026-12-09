@@ -21,6 +21,7 @@ import { buildMiniMaxTtsCacheKey, buildMiniMaxTtsPayload, cleanTextForTts, conve
 import { callVoiceTranslationPrompt, extractVoiceTag } from '../utils/callVoiceTranslation';
 import { VIDEO_CONVERSATION_GUIDE } from '../utils/videoConversationPrompt';
 import { FISH_VOICE_ACTING_GUIDE, stripFishMarkupForDisplay } from '../utils/fishAudioTts';
+import { OPENAI_VOICE_ACTING_GUIDE, stripOpenAiMarkupForDisplay } from '../utils/openAiTts';
 import { resolveTtsProvider, getElevenLabsModel, getTtsProvider, getVoicePromptOverride } from '../utils/ttsProvider';
 import { getElevenLabsVoiceActingGuide, stripElevenLabsMarkupForDisplay } from '../utils/elevenLabsTts';
 import { canSynthesizeSpeech, stripTtsMarkupForDisplay, synthesizeSpeechDetailed as synthesizeSpeechRoutedDetailed } from '../utils/ttsRouter';
@@ -364,6 +365,7 @@ const currentVoiceActingGuide = (): string => {
   if (custom) return custom;
   if (provider === 'fishaudio') return FISH_VOICE_ACTING_GUIDE;
   if (provider === 'elevenlabs') return getElevenLabsVoiceActingGuide(getElevenLabsModel());
+  if (provider === 'openai') return OPENAI_VOICE_ACTING_GUIDE;
   return VOICE_ACTING_GUIDE;
 };
 
@@ -372,6 +374,7 @@ const cleanCurrentVoiceMarkupForDisplay = (text?: string | null): string => {
   const provider = getTtsProvider();
   if (provider === 'fishaudio') return stripFishMarkupForDisplay(text);
   if (provider === 'elevenlabs') return stripElevenLabsMarkupForDisplay(text, getElevenLabsModel());
+  if (provider === 'openai') return stripOpenAiMarkupForDisplay(text);
   // MiniMax 的 (sighs)/(chuckle) 会在 renderAssistantLine 里渲染成声音动作图标，不能提前剥掉。
   return text;
 };

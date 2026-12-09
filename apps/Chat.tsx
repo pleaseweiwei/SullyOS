@@ -733,7 +733,9 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                     ? '该角色未配置鱼声音色或缺少 Fish API Key，无法播放真实语音，可点「转文字」查看内容'
                     : ttsProvider === 'elevenlabs'
                         ? '该角色未配置 ElevenLabs Voice ID 或缺少 ElevenLabs Key，无法播放真实语音，可点「转文字」查看内容'
-                        : '该角色未配置 MiniMax 语音，无法播放真实语音，可点「转文字」查看内容';
+                        : ttsProvider === 'openai'
+                            ? '缺少 OpenAI 语音 Key 或接口地址，无法播放真实语音，可点「转文字」查看内容'
+                            : '该角色未配置 MiniMax 语音，无法播放真实语音，可点「转文字」查看内容';
                 addToast(tip, 'info');
             }
             return null;

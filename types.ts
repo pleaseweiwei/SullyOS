@@ -371,8 +371,8 @@ export interface VirtualTime {
 
 export type MinimaxRegion = 'domestic' | 'overseas';
 
-// 语音合成（TTS）服务商。全局三选一：切换后聊天语音条 / 约会 / 电话统一用同一家。
-export type TtsProvider = 'minimax' | 'fishaudio' | 'elevenlabs';
+// 语音合成（TTS）服务商。全局四选一：切换后聊天语音条 / 约会 / 电话统一用同一家。
+export type TtsProvider = 'minimax' | 'fishaudio' | 'elevenlabs' | 'openai';
 
 // 语音转文字（STT）服务商。电话麦克风收音可选任意已配置 Key 的平台（与 TTS 独立），或浏览器自带免费识别。
 export type SttProvider = 'minimax' | 'fishaudio' | 'elevenlabs' | 'doubao';
@@ -482,6 +482,11 @@ export interface APIConfig {
   // 鱼声默认模型（s2.1-pro / s2-pro / s1）。缺省 → 's2.1-pro'。
   // 角色 voiceProfile.fishModel 优先于这个全局默认。
   fishAudioModel?: string;
+  // OpenAI 兼容语音合成（/v1/audio/speech）。音色可全局默认，也可在角色里单独覆盖。
+  openAiTtsBaseUrl?: string;
+  openAiTtsApiKey?: string;
+  openAiTtsModel?: string;
+  openAiTtsVoice?: string;
   // ElevenLabs BYOK 配置。Voice ID 存在角色 voiceProfile.elevenLabsVoiceId，避免角色串音色。
   elevenLabsApiKey?: string;
   // 缺省使用 eleven_v4；也支持 v4 Turbo、Flash v2.5、v3 和 Multilingual v2。
@@ -492,7 +497,7 @@ export interface APIConfig {
   elevenLabsStyle?: number;
   elevenLabsUseSpeakerBoost?: boolean;
   // 用户自定义「语音表演指南」——注入到角色 system prompt、教模型怎么写出有情绪的语音台词。
-  // minimax / fishaudio / elevenlabs：聊天 + 电话共用，按 TTS 服务商分别存；
+  // minimax / fishaudio / elevenlabs / openai：聊天 + 电话共用，按 TTS 服务商分别存；
   //   留空 → 用内置默认（minimaxTts.VOICE_ACTING_GUIDE / fishAudioTts.FISH_VOICE_ACTING_GUIDE）。
   // dateVoice：见面（DateApp）专用的 [v:xxx] 语音情绪规则，与服务商无关、单独一份；
   //   留空 → 用内置默认（datePrompts.DATE_VOICE_GUIDE）。
@@ -501,6 +506,7 @@ export interface APIConfig {
     minimax?: string;
     fishaudio?: string;
     elevenlabs?: string;
+    openai?: string;
     dateVoice?: string;
   };
   // Replicate token (r8_xxx) for ACE-Step song generation in 写歌 App.
@@ -3324,6 +3330,8 @@ export interface CharacterProfile {
       fishModel?: string;
       // ElevenLabs 角色音色 ID。与 MiniMax voiceId / Fish reference_id 各存各的。
       elevenLabsVoiceId?: string;
+      // OpenAI 兼容 TTS 音色名（alloy / nova / shimmer…）。留空用全局默认。
+      openAiVoice?: string;
       voiceName?: string;
       source?: 'system' | 'voice_cloning' | 'voice_generation' | 'custom';
       model?: string;

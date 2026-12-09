@@ -28,6 +28,7 @@ import { getBackgroundUserLocationContext, getUserLocationContext } from './user
 import { isScheduleFeatureOn } from './scheduleFeature';
 import { VOICE_ACTING_GUIDE } from './minimaxTts';
 import { FISH_VOICE_ACTING_GUIDE } from './fishAudioTts';
+import { OPENAI_VOICE_ACTING_GUIDE } from './openAiTts';
 import { getElevenLabsModel, getTtsProvider, getVoicePromptOverride } from './ttsProvider';
 import { getElevenLabsVoiceActingGuide } from './elevenLabsTts';
 import { resolveCharTimeZone, nowInTimeZone, tzAwarenessNote } from './timezone';
@@ -54,6 +55,7 @@ const voiceActingGuide = (): string => {
   if (custom) return custom;
   if (provider === 'fishaudio') return FISH_VOICE_ACTING_GUIDE;
   if (provider === 'elevenlabs') return getElevenLabsVoiceActingGuide(getElevenLabsModel());
+  if (provider === 'openai') return OPENAI_VOICE_ACTING_GUIDE;
   return VOICE_ACTING_GUIDE;
 };
 

@@ -73,4 +73,11 @@ export const COMPANION_VOICE_GUIDES: Record<TtsProvider, {
       '到「其他 API」填写 Fish Audio API Key，选择鱼声为当前语音引擎并保存。',
       '在平台选择音色，把其 Reference ID 填到当前角色的鱼声音色设置。'],
   },
+  openai: {
+    name: 'OpenAI 兼容语音', signup: 'https://platform.openai.com/signup', keys: 'https://platform.openai.com/api-keys',
+    docs: 'https://platform.openai.com/docs/guides/text-to-speech', voiceField: 'OpenAI Voice',
+    steps: ['准备一个支持 /v1/audio/speech 的 OpenAI 兼容接口和 Key。',
+      '到「其他 API → OpenAI 兼容」填写地址、Key、模型和默认音色，选择它为当前语音引擎并保存。',
+      '需要不同角色不同音色时，在「角色 → 语音」单独填写 OpenAI Voice。'],
+  },
 };
