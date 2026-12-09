@@ -421,6 +421,8 @@ export type DialogueApiConfig = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model' |
 
 /** 全局生图接口（OpenAI 兼容 images/generations），配置后所有需要 AI 配图的位置共用。 */
 export interface ImageGenerationApiConfig {
+  /** 服务商协议：openai = /images/generations（默认）；novelai = /ai/generate-image（NAI 中转）。 */
+  provider?: 'openai' | 'novelai';
   baseUrl: string;
   apiKey: string;
   model: string;

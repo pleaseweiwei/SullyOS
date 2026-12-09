@@ -3,10 +3,23 @@ import type { ImageGenerationApiConfig } from '../../types';
 import { fetchAvailableImageModels, generateImage, isImageGenerationReady } from '../../utils/imageGeneration';
 
 const IMAGE_SIZES = [
+    { value: '832x1216', label: '832 × 1216（NAI 竖图）' },
+    { value: '1216x832', label: '1216 × 832（NAI 横图）' },
     { value: '1024x1024', label: '1024 × 1024（方图）' },
     { value: '1024x1536', label: '1024 × 1536（竖图）' },
     { value: '1536x1024', label: '1536 × 1024（横图）' },
     { value: '512x512', label: '512 × 512（小图）' },
+];
+
+/** NovelAI 常见模型名，直接给 NAI 中转用。 */
+const NOVELAI_MODELS = [
+    'nai-diffusion-4-5-full',
+    'nai-diffusion-4-5-curated',
+    'nai-diffusion-4-full',
+    'nai-diffusion-4-curated-preview',
+    'nai-diffusion-3',
+    'nai-diffusion-furry-3',
+    'nai-diffusion-anime-v3',
 ];
 
 interface ImageGenerationSettingsProps {
@@ -17,6 +30,7 @@ interface ImageGenerationSettingsProps {
 /** 设置 → API 配置 → 生图：全局共用的 OpenAI 兼容 images/generations 接口。
  *  每个角色的外观提示词在角色设置页单独填（CharacterProfile.imagePrompt）。 */
 export default function ImageGenerationSettings({ value, onSave }: ImageGenerationSettingsProps) {
+    const [provider, setProvider] = useState<'openai' | 'novelai'>(value?.provider === 'novelai' ? 'novelai' : 'openai');
     const [baseUrl, setBaseUrl] = useState(value?.baseUrl || '');
     const [apiKey, setApiKey] = useState(value?.apiKey || '');
     const [model, setModel] = useState(value?.model || '');
@@ -32,6 +46,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
     const [availableModels, setAvailableModels] = useState<string[]>([]);
 
     useEffect(() => {
+        setProvider(value?.provider === 'novelai' ? 'novelai' : 'openai');
         setBaseUrl(value?.baseUrl || '');
         setApiKey(value?.apiKey || '');
         setModel(value?.model || '');
@@ -39,7 +54,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
         setPositivePrompt(value?.positivePrompt || value?.stylePrompt || '');
         setNegativePrompt(value?.negativePrompt || '');
         setCharacterPrompts(value?.characterPrompts || {});
-    }, [value?.baseUrl, value?.apiKey, value?.model, value?.size, value?.positivePrompt, value?.negativePrompt, value?.stylePrompt, value?.characterPrompts]);
+    }, [value?.provider, value?.baseUrl, value?.apiKey, value?.model, value?.size, value?.positivePrompt, value?.negativePrompt, value?.stylePrompt, value?.characterPrompts]);
 
     const current = (): ImageGenerationApiConfig | undefined => {
         const url = baseUrl.trim();
@@ -51,6 +66,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
                 .filter(([id, prompt]) => id && prompt),
         );
         return {
+            provider,
             baseUrl: url,
             apiKey: apiKey.trim(),
             model: name,
@@ -84,7 +100,10 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
         setStatus('正在生成测试图片，可能需要几十秒…');
         setTestImage('');
         try {
-            const image = await generateImage(next, '一只在窗台上晒太阳的橘猫，生活感摄影，画面干净');
+            const testPrompt = provider === 'novelai'
+                ? '1girl, solo, sitting by window, sunlight, cozy room, best quality'
+                : '一只在窗台上晒太阳的橘猫，生活感摄影，画面干净';
+            const image = await generateImage(next, testPrompt);
             setTestImage(image);
             setStatus('测试成功，接口可以正常出图');
         } catch (error) {
@@ -119,17 +138,40 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
                 接入后，朋友圈发帖配图、路人头像等需要 AI 图片的位置都会共用这里的接口。未接入时各 App 保持原来的样子，不会额外请求图片。
             </p>
 
+            <div className="block">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">服务商</span>
+                <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl bg-white/60 p-1 border border-slate-200/60">
+                    {([
+                        ['openai', 'OpenAI 兼容'],
+                        ['novelai', 'NovelAI'],
+                    ] as const).map(([key, label]) => (
+                        <button
+                            key={key}
+                            type="button"
+                            onClick={() => setProvider(key)}
+                            className={`py-2 rounded-lg text-xs font-bold transition-colors ${provider === key ? 'bg-primary text-white' : 'text-slate-500'}`}
+                        >
+                            {label}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
             <label className="block">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">接口地址</span>
                 <input
                     value={baseUrl}
                     onChange={event => setBaseUrl(event.target.value)}
-                    placeholder="https://api.openai.com/v1"
+                    placeholder={provider === 'novelai' ? 'https://nai.example.com/tx' : 'https://api.openai.com/v1'}
                     autoCapitalize="off"
                     spellCheck={false}
                     className="mt-1.5 w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
                 />
-                <span className="block mt-1 text-[10px] text-slate-400 pl-1">填到 /v1 即可，会自动补上 /images/generations。</span>
+                <span className="block mt-1 text-[10px] text-slate-400 pl-1">
+                    {provider === 'novelai'
+                        ? '填到网关根路径即可，会自动补上 /ai/generate-image。'
+                        : '填到 /v1 即可，会自动补上 /images/generations。'}
+                </span>
             </label>
 
             <label className="block">
@@ -151,39 +193,65 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
                     <input
                         value={model}
                         onChange={event => setModel(event.target.value)}
-                        placeholder={availableModels.length > 0 ? '从探测到的列表里选，或手动输入' : 'dall-e-3 / gpt-image-1 / flux'}
+                        placeholder={provider === 'novelai'
+                            ? 'nai-diffusion-4-5-full'
+                            : (availableModels.length > 0 ? '从探测到的列表里选，或手动输入' : 'dall-e-3 / gpt-image-1 / flux')}
                         autoCapitalize="off"
                         spellCheck={false}
-                        list="available-image-models"
+                        list={provider === 'novelai' ? 'novelai-image-models' : 'available-image-models'}
                         className="flex-1 bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
                     />
-                    <button
-                        type="button"
-                        onClick={() => void handleProbeModels()}
-                        disabled={probeLoading || !baseUrl.trim()}
-                        className="px-3 py-2.5 rounded-xl border border-slate-200/60 text-slate-500 text-xs font-bold disabled:opacity-40 whitespace-nowrap"
-                    >
-                        {probeLoading ? '探测中…' : '🔍 探测模型'}
-                    </button>
+                    {provider === 'openai' && (
+                        <button
+                            type="button"
+                            onClick={() => void handleProbeModels()}
+                            disabled={probeLoading || !baseUrl.trim()}
+                            className="px-3 py-2.5 rounded-xl border border-slate-200/60 text-slate-500 text-xs font-bold disabled:opacity-40 whitespace-nowrap"
+                        >
+                            {probeLoading ? '探测中…' : '🔍 探测模型'}
+                        </button>
+                    )}
                 </div>
-                {availableModels.length > 0 && (
-                    <datalist id="available-image-models">
-                        {availableModels.map(m => <option key={m} value={m} />)}
-                    </datalist>
-                )}
-                {availableModels.length > 0 && (
-                    <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
-                        {availableModels.map(m => (
-                            <button
-                                key={m}
-                                type="button"
-                                onClick={() => setModel(m)}
-                                className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
-                            >
-                                {m}
-                            </button>
-                        ))}
-                    </div>
+                {provider === 'novelai' ? (
+                    <>
+                        <datalist id="novelai-image-models">
+                            {NOVELAI_MODELS.map(m => <option key={m} value={m} />)}
+                        </datalist>
+                        <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
+                            {NOVELAI_MODELS.map(m => (
+                                <button
+                                    key={m}
+                                    type="button"
+                                    onClick={() => setModel(m)}
+                                    className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
+                                >
+                                    {m.replace('nai-diffusion-', '')}
+                                </button>
+                            ))}
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        {availableModels.length > 0 && (
+                            <datalist id="available-image-models">
+                                {availableModels.map(m => <option key={m} value={m} />)}
+                            </datalist>
+                        )}
+                        {availableModels.length > 0 && (
+                            <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
+                                {availableModels.map(m => (
+                                    <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() => setModel(m)}
+                                        className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
+                                    >
+                                        {m}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </>
                 )}
             </label>
 

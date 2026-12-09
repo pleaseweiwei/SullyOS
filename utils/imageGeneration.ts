@@ -1,3 +1,4 @@
+import { unzipSync } from 'fflate';
 import type { ImageGenerationApiConfig } from '../types';
 
 /**
@@ -18,6 +19,155 @@ export function resolveImagesGenerationUrl(baseUrl: string): string {
     if (!base) return '';
     if (/\/images\/generations$/i.test(base)) return base;
     return `${base}/images/generations`;
+}
+
+/** NovelAI 协议：地址后面接 /ai/generate-image；已经填全的保持不变。 */
+export function resolveNovelAiUrl(baseUrl: string): string {
+    const base = String(baseUrl || '').trim().replace(/\/+$/, '');
+    if (!base) return '';
+    if (/\/ai\/generate-image$/i.test(base)) return base;
+    return `${base}/ai/generate-image`;
+}
+
+/** 当前配置走哪套协议。旧配置没有 provider 字段，默认 OpenAI 兼容。 */
+export function imageProviderOf(config: ImageGenerationApiConfig): 'openai' | 'novelai' {
+    return config.provider === 'novelai' ? 'novelai' : 'openai';
+}
+
+function parseImageSize(size?: string): { width: number; height: number } {
+    const matched = /(\d+)\s*[x×]\s*(\d+)/i.exec(size || '');
+    if (!matched) return { width: 1024, height: 1024 };
+    return { width: Number(matched[1]) || 1024, height: Number(matched[2]) || 1024 };
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+}
+
+function sniffImageMime(bytes: Uint8Array): string {
+    if (bytes[0] === 0x89 && bytes[1] === 0x50) return 'image/png';
+    if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg';
+    if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[8] === 0x57 && bytes[9] === 0x45) return 'image/webp';
+    return 'image/png';
+}
+
+/** NovelAI 返回 ZIP 包，这里解出第一张图；网关直接回图片时也兼容。 */
+async function novelAiResponseToDataUrl(res: Response): Promise<string> {
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.startsWith('image/')) {
+        const blob = await res.blob();
+        return await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(reader.error || new Error('图片读取失败'));
+            reader.readAsDataURL(blob);
+        });
+    }
+    const buffer = new Uint8Array(await res.arrayBuffer());
+    try {
+        const files = unzipSync(buffer);
+        const key = Object.keys(files).find(name => /\.(png|webp|jpe?g)$/i.test(name)) || Object.keys(files)[0];
+        if (key) {
+            const data = files[key];
+            return `data:${sniffImageMime(data)};base64,${bytesToBase64(data)}`;
+        }
+    } catch {
+        // 不是 ZIP，按原始图片处理
+    }
+    return `data:${sniffImageMime(buffer)};base64,${bytesToBase64(buffer)}`;
+}
+
+function novelAiRequestBody(config: ImageGenerationApiConfig, prompt: string, negative: string): Record<string, unknown> {
+    const { width, height } = parseImageSize(config.size);
+    const model = config.model.trim();
+    const isV4 = /diffusion-4/i.test(model);
+    const parameters: Record<string, unknown> = {
+        width,
+        height,
+        scale: 5,
+        sampler: 'k_euler_ancestral',
+        steps: 28,
+        n_samples: 1,
+        ucPreset: 0,
+        qualityToggle: true,
+        dynamic_thresholding: false,
+        controlnet_strength: 1,
+        legacy: false,
+        add_original_image: false,
+        cfg_rescale: 0,
+        noise_schedule: 'karras',
+        seed: Math.floor(Math.random() * 4294967295),
+        negative_prompt: negative,
+        ...(isV4 ? { params_version: 3 } : {}),
+    };
+    if (isV4) {
+        parameters.v4_prompt = { caption: { base_caption: prompt, char_captions: [] }, use_coords: false, use_order: true };
+        parameters.v4_negative_prompt = { caption: { base_caption: negative, char_captions: [] }, legacy_uc: false };
+    }
+    return { input: prompt, model, action: 'generate', parameters };
+}
+
+/** 按服务商协议发一次生图请求，返回 data URL。 */
+async function requestGeneratedImage(
+    config: ImageGenerationApiConfig,
+    finalPrompt: string,
+    signal: AbortSignal,
+): Promise<string> {
+    const negative = config.negativePrompt?.trim() || '';
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+
+    if (imageProviderOf(config) === 'novelai') {
+        const url = resolveNovelAiUrl(config.baseUrl);
+        if (!url) throw new Error('请先在设置里填写生图 API 地址');
+        const res = await fetch(url, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(novelAiRequestBody(config, finalPrompt, negative)),
+            signal,
+        });
+        if (!res.ok) {
+            const detail = await res.text().catch(() => '');
+            throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
+        }
+        return novelAiResponseToDataUrl(res);
+    }
+
+    const url = resolveImagesGenerationUrl(config.baseUrl);
+    if (!url) throw new Error('请先在设置里填写生图 API 地址');
+    const call = (withResponseFormat: boolean, withNegative: boolean) => fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+            model: config.model.trim(),
+            prompt: finalPrompt,
+            n: 1,
+            size: config.size || '1024x1024',
+            ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
+            ...(withNegative && negative ? { negative_prompt: negative } : {}),
+        }),
+        signal,
+    });
+    // 少数兼容服务不认 response_format 或 negative_prompt，400 时逐项去掉再试。
+    let res = await call(true, true);
+    if (!res.ok && res.status === 400) res = await call(false, true);
+    if (!res.ok && res.status === 400 && negative) res = await call(false, false);
+    if (!res.ok) {
+        const detail = await res.text().catch(() => '');
+        throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
+    }
+    const json = await res.json();
+    const item = Array.isArray(json?.data) ? json.data[0] : undefined;
+    const b64 = item?.b64_json || json?.b64_json;
+    if (typeof b64 === 'string' && b64) return `data:image/png;base64,${b64}`;
+    const remote = item?.url || json?.url;
+    if (typeof remote === 'string' && remote) return urlToDataUrl(remote);
+    throw new Error('生图接口没有返回图片');
 }
 
 /** 远程图片尽量转成 data URL，避免链接过期或跨域限制；转不了就原样返回。 */
@@ -88,8 +238,7 @@ export async function generateImage(
     prompt: string,
     options: GenerateImageOptions = {},
 ): Promise<string> {
-    const url = resolveImagesGenerationUrl(config.baseUrl);
-    if (!url) throw new Error('请先在设置里填写生图 API 地址');
+    if (!config.baseUrl?.trim()) throw new Error('请先在设置里填写生图 API 地址');
     if (!config.model.trim()) throw new Error('请先在设置里填写生图模型');
     const text = prompt.trim();
     if (!text) throw new Error('先写点内容，或描述想生成的画面');
@@ -100,44 +249,8 @@ export async function generateImage(
     const timer = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT);
     const signal = options.signal ?? controller.signal;
 
-    const negative = config.negativePrompt?.trim() || '';
-    const call = (withResponseFormat: boolean, withNegative: boolean) => fetch(url, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}),
-        },
-        body: JSON.stringify({
-            model: config.model.trim(),
-            prompt: finalPrompt,
-            n: 1,
-            size: config.size || '1024x1024',
-            ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
-            ...(withNegative && negative ? { negative_prompt: negative } : {}),
-        }),
-        signal,
-    });
-
     try {
-        // 少数兼容服务不认 response_format 或 negative_prompt，400 时逐项去掉再试。
-        let res = await call(true, true);
-        if (!res.ok && res.status === 400) {
-            res = await call(false, true);
-        }
-        if (!res.ok && res.status === 400 && negative) {
-            res = await call(false, false);
-        }
-        if (!res.ok) {
-            const detail = await res.text().catch(() => '');
-            throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
-        }
-        const json = await res.json();
-        const item = Array.isArray(json?.data) ? json.data[0] : undefined;
-        const b64 = item?.b64_json || json?.b64_json;
-        if (typeof b64 === 'string' && b64) return `data:image/png;base64,${b64}`;
-        const remote = item?.url || json?.url;
-        if (typeof remote === 'string' && remote) return urlToDataUrl(remote);
-        throw new Error('生图接口没有返回图片');
+        return await requestGeneratedImage(config, finalPrompt, signal);
     } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
             throw new Error('生图超时，请稍后重试');
@@ -157,8 +270,7 @@ export async function generateImageDetailed(
     scene: string,
     options: GenerateImageOptions = {},
 ): Promise<GeneratedImageResult> {
-    const url = resolveImagesGenerationUrl(config.baseUrl);
-    if (!url) throw new Error('请先在设置里填写生图 API 地址');
+    if (!config.baseUrl?.trim()) throw new Error('请先在设置里填写生图 API 地址');
     if (!config.model.trim()) throw new Error('请先在设置里填写生图模型');
     const text = scene.trim();
     if (!text) throw new Error('先写点内容，或描述想生成的画面');
@@ -186,42 +298,8 @@ export async function generateImageDetailed(
     const timer = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT);
     const signal = options.signal ?? controller.signal;
 
-    const call = (withResponseFormat: boolean, withNegative: boolean) => fetch(url, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(config.apiKey.trim() ? { Authorization: `Bearer ${config.apiKey.trim()}` } : {}),
-        },
-        body: JSON.stringify({
-            model: config.model.trim(),
-            prompt: finalPrompt,
-            n: 1,
-            size: config.size || '1024x1024',
-            ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
-            ...(withNegative && negative ? { negative_prompt: negative } : {}),
-        }),
-        signal,
-    });
-
     try {
-        let res = await call(true, true);
-        if (!res.ok && res.status === 400) res = await call(false, true);
-        if (!res.ok && res.status === 400 && negative) res = await call(false, false);
-        if (!res.ok) {
-            const detail = await res.text().catch(() => '');
-            throw new Error(`生图失败 HTTP ${res.status}${detail ? `：${detail.slice(0, 160)}` : ''}`);
-        }
-        const json = await res.json();
-        const item = Array.isArray(json?.data) ? json.data[0] : undefined;
-        const b64 = item?.b64_json || json?.b64_json;
-        let dataUrl: string;
-        if (typeof b64 === 'string' && b64) {
-            dataUrl = `data:image/png;base64,${b64}`;
-        } else {
-            const remote = item?.url || json?.url;
-            if (typeof remote !== 'string' || !remote) throw new Error('生图接口没有返回图片');
-            dataUrl = await urlToDataUrl(remote);
-        }
+        const dataUrl = await requestGeneratedImage(config, finalPrompt, signal);
         return { dataUrl, fullPrompt: finalPrompt, sceneDescription: text, negativePrompt: negative, globalPositive, characterAppearance };
     } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') throw new Error('生图超时，请稍后重试');

@@ -82,6 +82,7 @@ function normalizeImageGenerationApi(value: ImageGenerationApiConfig | undefined
       .filter(([id, prompt]) => id && prompt))
     : {};
   return {
+    ...(value.provider === 'novelai' ? { provider: 'novelai' as const } : {}),
     baseUrl,
     apiKey: normalizeApiCredential(value.apiKey),
     model,
