@@ -3189,6 +3189,10 @@ export interface CharacterProfile {
   videoCallPerformancePersona?: string;
   videoCallPerformancePersonaGeneratedAt?: number;
   description: string;
+  /** 生图外观提示词：固定这个角色的长相、发型、体型、常见穿搭，AI 生图时拼进正向提示词。
+   *  留空则回退读全局设置里的 characterPrompts[id]（旧版数据），再退到 description。
+   *  属角色外观设定，随角色卡导出。 */
+  imagePrompt?: string;
   /** Only the chat title uses the remark; the canonical name stays unchanged. */
   chatShowRemark?: boolean;
   systemPrompt: string;

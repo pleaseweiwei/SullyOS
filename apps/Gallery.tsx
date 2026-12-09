@@ -345,7 +345,7 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
         setGenLoading(true);
         try {
             const result = await generateImageDetailed(config, genScene.trim(), {
-                character: { id: targetChar.id, name: targetChar.name, persona: targetChar.description },
+                character: { id: targetChar.id, name: targetChar.name, persona: targetChar.description, imagePrompt: targetChar.imagePrompt },
             });
             const galleryImg: GalleryImage = {
                 id: newMomentId('gallery'),
@@ -402,7 +402,7 @@ CRITICAL: Stay in character. If there's conversation context, your comment shoul
                 : config;
             const char = characters.find(c => c.id === selectedImage.charId);
             const charOptions = char ? {
-                character: { id: char.id, name: char.name, persona: char.description },
+                character: { id: char.id, name: char.name, persona: char.description, imagePrompt: char.imagePrompt },
             } : {};
             const result = await generateImageDetailed(tempConfig, scene, charOptions);
             const galleryImg: GalleryImage = {

@@ -2907,7 +2907,6 @@ const Settings: React.FC = () => {
             ) : apiTab === 'image' ? (
               <ImageGenerationSettings
                 value={apiConfig.imageGenerationApi}
-                characters={characters.map(character => ({ id: character.id, name: character.name, description: character.description }))}
                 onSave={next => updateApiConfig({ imageGenerationApi: next })}
               />
             ) : apiTab === 'video' ? <div data-companion-video><CompanionVideoSettings key={videoFocus} initialProvider={videoFocus} api={apiConfig}

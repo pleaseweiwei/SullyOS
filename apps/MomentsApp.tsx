@@ -827,7 +827,7 @@ export default function MomentsApp() {
         try {
             const authorChar = activeAuthor ? characters.find(character => character.id === activeAuthor.id) : undefined;
             const charOptions = authorChar ? {
-                character: { id: authorChar.id, name: authorChar.name, persona: authorChar.description },
+                character: { id: authorChar.id, name: authorChar.name, persona: authorChar.description, imagePrompt: authorChar.imagePrompt },
             } : {};
             const result = await generateImageDetailed(config, prompt, charOptions);
             setAiResult(result.dataUrl);

@@ -1733,6 +1733,19 @@ ${isInitialGeneration ? `
                            </div>
                            </CharacterSettingsSection>
 
+                           <CharacterSettingsSection title="生图外观提示词" summary={formData.imagePrompt?.trim() ? '已填写' : '留空自动读人设'}>
+                           <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
+                               <label className="text-[10px] font-bold text-primary uppercase tracking-widest">生图外观提示词</label>
+                               <textarea
+                                   value={formData.imagePrompt || ''}
+                                   onChange={(e) => handleChange('imagePrompt', e.target.value)}
+                                   rows={3}
+                                   placeholder="固定 TA 的长相、发型、体型、常见穿搭。留空时自动读取人设描述。"
+                                   className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs leading-relaxed focus:bg-white transition-all resize-none"
+                               />
+                           </div>
+                           </CharacterSettingsSection>
+
                            <CharacterSettingsSection title="角色语音音色" summary={formData.voiceProfile?.voiceName || '音色与合成参数'}>
                            <div className="bg-white rounded-3xl p-4 shadow-sm border border-slate-100 space-y-3">
                                <div className="flex items-center justify-between">

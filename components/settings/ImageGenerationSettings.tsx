@@ -9,20 +9,14 @@ const IMAGE_SIZES = [
     { value: '512x512', label: '512 × 512（小图）' },
 ];
 
-interface ImageGenerationCharacter {
-    id: string;
-    name: string;
-    description?: string;
-}
-
 interface ImageGenerationSettingsProps {
     value?: ImageGenerationApiConfig;
-    characters: ImageGenerationCharacter[];
     onSave: (next: ImageGenerationApiConfig | undefined) => void;
 }
 
-/** 设置 → API 配置 → 生图：全局共用的 OpenAI 兼容 images/generations 接口。 */
-export default function ImageGenerationSettings({ value, characters, onSave }: ImageGenerationSettingsProps) {
+/** 设置 → API 配置 → 生图：全局共用的 OpenAI 兼容 images/generations 接口。
+ *  每个角色的外观提示词在角色设置页单独填（CharacterProfile.imagePrompt）。 */
+export default function ImageGenerationSettings({ value, onSave }: ImageGenerationSettingsProps) {
     const [baseUrl, setBaseUrl] = useState(value?.baseUrl || '');
     const [apiKey, setApiKey] = useState(value?.apiKey || '');
     const [model, setModel] = useState(value?.model || '');
@@ -232,32 +226,9 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
                 </span>
             </label>
 
-            <div className="rounded-2xl border border-slate-200/60 bg-white/40 p-3 space-y-2.5">
-                <div className="px-1">
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">角色外观提示词</span>
-                    <p className="mt-1 text-[10px] text-slate-400 leading-relaxed">
-                        用来固定角色的长相、发型、体型和常见穿搭。留空时自动从该角色的人设里读取。
-                    </p>
-                </div>
-                {characters.length === 0 && <p className="px-1 text-[11px] text-slate-400">还没有角色。</p>}
-                {characters.map(character => (
-                    <label key={character.id} className="block">
-                        <span className="text-[11px] font-semibold text-slate-500 pl-1">
-                            {character.name}
-                            {!characterPrompts[character.id]?.trim() && <span className="ml-1 font-normal text-slate-400">· 自动使用人设</span>}
-                        </span>
-                        <textarea
-                            value={characterPrompts[character.id] || ''}
-                            onChange={event => setCharacterPrompts(prev => ({ ...prev, [character.id]: event.target.value }))}
-                            rows={2}
-                            placeholder={character.description
-                                ? `留空则读取人设：${character.description.slice(0, 48).replace(/\s+/g, ' ')}…`
-                                : '留空则自动读取角色人设'}
-                            className="mt-1 w-full bg-white/60 border border-slate-200/60 rounded-xl px-3 py-2 text-xs leading-relaxed focus:bg-white transition-all resize-none"
-                        />
-                    </label>
-                ))}
-            </div>
+            <p className="text-[10px] text-slate-400 leading-relaxed px-1">
+                每个角色的外观提示词在「角色设置 → 生图外观提示词」里单独填，留空自动读人设。
+            </p>
 
             <div className="flex gap-2">
                 <button

@@ -39,8 +39,8 @@ async function urlToDataUrl(url: string): Promise<string> {
 
 export interface GenerateImageOptions {
     signal?: AbortSignal;
-    /** 画面中的人物：优先用该角色的外观提示词，没填则自动从人设读取。 */
-    character?: { id: string; name?: string; persona?: string };
+    /** 画面中的人物：优先读角色设置页的 imagePrompt，其次全局 characterPrompts[id]（旧数据），最后 persona 兜底。 */
+    character?: { id: string; name?: string; persona?: string; imagePrompt?: string };
     /** 明确的外观描述（如路人），优先级高于角色配置与人设。 */
     appearance?: string;
 }
@@ -55,8 +55,12 @@ export function buildImagePrompt(config: ImageGenerationApiConfig, scene: string
     const positive = config.positivePrompt?.trim();
     if (positive) sections.push(positive);
 
-    const configured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
-    const appearance = options.appearance?.trim() || configured || options.character?.persona?.trim();
+    // 外观读取顺序：显式 appearance > 角色设置页 imagePrompt > 全局 characterPrompts[id]（旧数据）> persona 兜底
+    const legacyConfigured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
+    const appearance = options.appearance?.trim()
+        || options.character?.imagePrompt?.trim()
+        || legacyConfigured
+        || options.character?.persona?.trim();
     if (options.character || appearance) {
         const name = options.character?.name?.trim();
         const appearanceText = appearance ? appearance.slice(0, 600) : '';
@@ -162,9 +166,13 @@ export async function generateImageDetailed(
     const negative = config.negativePrompt?.trim() || '';
     const globalPositive = config.positivePrompt?.trim() || '';
 
-    // 把角色外观片段也抽出来，供 Gallery 展示时分区域
-    const configured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
-    const appearanceRaw = options.appearance?.trim() || configured || options.character?.persona?.trim() || '';
+    // 把角色外观片段也抽出来，供 Gallery 展示时分区域（读取顺序与 buildImagePrompt 一致）
+    const legacyConfigured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
+    const appearanceRaw = options.appearance?.trim()
+        || options.character?.imagePrompt?.trim()
+        || legacyConfigured
+        || options.character?.persona?.trim()
+        || '';
     let characterAppearance = '';
     if (options.character?.name?.trim() && appearanceRaw) {
         characterAppearance = `【人物外观】${options.character.name.trim()}：${appearanceRaw.slice(0, 600)}`;
