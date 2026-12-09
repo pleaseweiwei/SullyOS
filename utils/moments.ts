@@ -61,12 +61,17 @@ export interface MomentImageApiConfig {
     size: string;
 }
 
+/** 角色自动发帖频率。低 = 6~12 小时一条，中 = 2~5 小时，高 = 30~90 分钟。 */
+export type MomentPostFrequency = 'off' | 'low' | 'medium' | 'high';
+
 export interface MomentSettings {
     id: 'main';
     /** 朋友圈封面（data URL 或 http(s) 地址）。 */
     cover: string;
     /** AI 配图用的生图接口；未配置时发帖页不显示可用配图。 */
     imageApi?: MomentImageApiConfig;
+    /** 每个角色的自动发帖频率，缺省视为关闭。 */
+    frequencies?: Record<string, MomentPostFrequency>;
     updatedAt: number;
 }
 
@@ -74,6 +79,7 @@ export interface MomentSettingsPatch {
     cover?: string;
     /** 传 null 表示清空生图配置。 */
     imageApi?: MomentImageApiConfig | null;
+    frequencies?: Record<string, MomentPostFrequency>;
 }
 
 const STORE_POSTS = 'moment_posts';
@@ -162,10 +168,12 @@ export async function saveMomentSettings(patch: MomentSettingsPatch): Promise<Mo
     const existing = await loadMomentSettings();
     const hasImageApi = Object.prototype.hasOwnProperty.call(patch, 'imageApi');
     const imageApi = hasImageApi ? (patch.imageApi ?? undefined) : existing?.imageApi;
+    const frequencies = patch.frequencies ?? existing?.frequencies;
     const settings: MomentSettings = {
         id: 'main',
         cover: patch.cover ?? existing?.cover ?? '',
         ...(imageApi ? { imageApi } : {}),
+        ...(frequencies && Object.keys(frequencies).length > 0 ? { frequencies } : {}),
         updatedAt: Date.now(),
     };
     await new Promise<void>((resolve, reject) => {

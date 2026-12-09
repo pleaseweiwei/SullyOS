@@ -26,10 +26,19 @@ import {
     type MomentComment,
     type MomentImageApiConfig,
     type MomentPost,
+    type MomentPostFrequency,
     type MomentSettings,
     type MomentVisibility,
 } from '../utils/moments';
 import { generateMomentImage } from '../utils/momentsImage';
+import {
+    MOMENT_FREQUENCY_LABELS,
+    generateMomentDraft,
+    getDueCharacterIds,
+    getNextFireAt,
+    markAutoFired,
+    syncAutoSchedules,
+} from '../utils/momentsAuto';
 import './moments.css';
 
 const EMPTY_IMAGE_API: MomentImageApiConfig = { baseUrl: '', apiKey: '', model: '', size: '1024x1024' };
@@ -192,7 +201,7 @@ function PostCard({
 }
 
 export default function MomentsApp() {
-    const { closeApp, characters, userProfile, theme } = useOS();
+    const { closeApp, characters, userProfile, theme, apiConfig, apiPresets } = useOS();
     const { requestConfirm, confirmDialog } = useConfirmDialog();
     const [posts, setPosts] = useState<MomentPost[]>([]);
     const [settings, setSettings] = useState<MomentSettings | null>(null);
@@ -224,6 +233,13 @@ export default function MomentsApp() {
     const [aiLoading, setAiLoading] = useState(false);
     const [aiResult, setAiResult] = useState('');
     const [aiError, setAiError] = useState('');
+
+    // 自动发帖
+    const [freqDraft, setFreqDraft] = useState<Record<string, MomentPostFrequency>>({});
+    const [autoBusyId, setAutoBusyId] = useState('');
+    const [autoError, setAutoError] = useState('');
+    const autoRunningRef = useRef(false);
+    const runAutoPostsRef = useRef<(charId?: string) => Promise<void>>(async () => {});
 
     const coverInputRef = useRef<HTMLInputElement | null>(null);
     const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -385,6 +401,7 @@ export default function MomentsApp() {
 
     const openSettings = () => {
         setApiDraft(settings?.imageApi ? { ...settings.imageApi } : { ...EMPTY_IMAGE_API });
+        setFreqDraft(settings?.frequencies ? { ...settings.frequencies } : {});
         setApiError('');
         setSettingsOpen(true);
     };
@@ -416,6 +433,102 @@ export default function MomentsApp() {
             setSavingSettings(false);
         }
     };
+
+    const saveAutoSettings = async () => {
+        setSavingSettings(true);
+        setApiError('');
+        try {
+            // 只保留仍存在的角色，删掉的角色和「关闭」项不再占着配置。
+            const cleaned: Record<string, MomentPostFrequency> = {};
+            for (const char of characters) {
+                const freq = freqDraft[char.id];
+                if (freq && freq !== 'off') cleaned[char.id] = freq;
+            }
+            const next = await saveMomentSettings({ frequencies: cleaned });
+            setSettings(next);
+            syncAutoSchedules(next.frequencies || {});
+            setSettingsOpen(false);
+        } catch (error) {
+            console.error('[Moments] 自动发帖设置保存失败', error);
+            setApiError('自动发帖设置保存失败，请稍后重试');
+        } finally {
+            setSavingSettings(false);
+        }
+    };
+
+    const runAutoPosts = async (onlyCharId?: string) => {
+        if (autoRunningRef.current) return;
+        const frequencies = settings?.frequencies || {};
+        syncAutoSchedules(frequencies);
+        const ids = onlyCharId ? [onlyCharId] : getDueCharacterIds();
+        if (ids.length === 0) return;
+        autoRunningRef.current = true;
+        if (onlyCharId) {
+            setAutoBusyId(onlyCharId);
+            setAutoError('');
+        }
+        try {
+            for (const charId of ids) {
+                const char = characters.find(item => item.id === charId);
+                if (!char) {
+                    markAutoFired(charId);
+                    continue;
+                }
+                const recent = posts
+                    .filter(post => post.author.id === charId)
+                    .slice(0, 5)
+                    .map(post => post.text)
+                    .filter(Boolean);
+                try {
+                    const draft = await generateMomentDraft(char, userProfile, apiConfig, apiPresets, recent);
+                    if (!draft || recent.includes(draft.text)) {
+                        markAutoFired(charId);
+                        continue;
+                    }
+                    const post: MomentPost = {
+                        id: newMomentId('moment'),
+                        author: { id: char.id, name: char.name, avatar: char.avatar || '', kind: 'character' },
+                        text: draft.text,
+                        images: [],
+                        location: draft.location,
+                        visibility: 'public',
+                        createdAt: Date.now(),
+                        likes: [],
+                        comments: [],
+                        source: 'character',
+                    };
+                    await putMomentPost(post);
+                    setPosts(prev => [post, ...prev].sort((a, b) => b.createdAt - a.createdAt));
+                } catch (error) {
+                    console.error('[Moments] 自动发帖失败', char.name, error);
+                    if (onlyCharId) {
+                        setAutoError(`「${char.name}」发帖失败：${error instanceof Error ? error.message : '请检查角色 API'}`);
+                    }
+                } finally {
+                    markAutoFired(charId);
+                }
+            }
+        } finally {
+            autoRunningRef.current = false;
+            setAutoBusyId('');
+        }
+    };
+    runAutoPostsRef.current = runAutoPosts;
+
+    useEffect(() => {
+        if (loading) return;
+        syncAutoSchedules(settings?.frequencies || {});
+        void runAutoPostsRef.current();
+        const timer = window.setInterval(() => { void runAutoPostsRef.current(); }, 60_000);
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') void runAutoPostsRef.current();
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, [loading, settings]);
 
     const openAiImage = () => {
         const configured = Boolean(settings?.imageApi?.baseUrl && settings?.imageApi?.model);
@@ -701,6 +814,7 @@ export default function MomentsApp() {
                             </button>
                         </div>
                         <div className="moments-sheet-body">
+                            <p className="moments-section-title">AI 配图</p>
                             <p className="moments-sheet-hint">
                                 AI 配图使用 OpenAI 兼容的 images/generations 接口。地址填到 /v1 即可，例如 https://api.openai.com/v1；清空地址即关闭配图。
                             </p>
@@ -748,7 +862,49 @@ export default function MomentsApp() {
                             </label>
                             {apiError && <p className="moments-sheet-error">{apiError}</p>}
                             <button className="moments-primary" disabled={savingSettings} onClick={() => void saveImageSettings()}>
-                                {savingSettings ? '保存中…' : '保存'}
+                                {savingSettings ? '保存中…' : '保存配图设置'}
+                            </button>
+
+                            <p className="moments-section-title">自动发帖</p>
+                            <p className="moments-sheet-hint">
+                                开启后角色会按人设随机发朋友圈。频率只是大致间隔，打开朋友圈时才会生成，错过的时间不会连续补发。
+                            </p>
+                            {autoError && <p className="moments-sheet-error">{autoError}</p>}
+                            <div className="moments-auto-list">
+                                {characters.length === 0 && <p className="moments-sheet-hint">还没有角色，先去添加角色吧。</p>}
+                                {characters.map(char => {
+                                    const freq = freqDraft[char.id] || 'off';
+                                    const nextAt = getNextFireAt(char.id);
+                                    const nextLabel = freq !== 'off' && nextAt
+                                        ? (nextAt <= Date.now() ? '待发' : `约 ${Math.max(1, Math.round((nextAt - Date.now()) / 60000))} 分钟后`)
+                                        : '';
+                                    return (
+                                        <div className="moments-auto-row" key={char.id}>
+                                            <div className="moments-auto-name">
+                                                <span>{char.name}</span>
+                                                {nextLabel && <small>{nextLabel}</small>}
+                                            </div>
+                                            <select
+                                                value={freq}
+                                                onChange={event => setFreqDraft(prev => ({ ...prev, [char.id]: event.target.value as MomentPostFrequency }))}
+                                            >
+                                                {(['off', 'low', 'medium', 'high'] as MomentPostFrequency[]).map(value => (
+                                                    <option key={value} value={value}>{MOMENT_FREQUENCY_LABELS[value]}</option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                className="moments-auto-now"
+                                                disabled={autoBusyId === char.id}
+                                                onClick={() => void runAutoPosts(char.id)}
+                                            >
+                                                {autoBusyId === char.id ? '生成中' : '立即发'}
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                            <button className="moments-primary" disabled={savingSettings} onClick={() => void saveAutoSettings()}>
+                                {savingSettings ? '保存中…' : '保存自动发帖'}
                             </button>
                         </div>
                     </div>
