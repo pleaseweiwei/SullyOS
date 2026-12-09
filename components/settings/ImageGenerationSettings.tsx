@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import type { ImageGenerationApiConfig } from '../../types';
-import { generateImage, isImageGenerationReady } from '../../utils/imageGeneration';
+import { fetchAvailableImageModels, generateImage, isImageGenerationReady } from '../../utils/imageGeneration';
 
 const IMAGE_SIZES = [
     { value: '1024x1024', label: '1024 × 1024（方图）' },
@@ -34,6 +34,8 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
     const [testing, setTesting] = useState(false);
     const [status, setStatus] = useState('');
     const [testImage, setTestImage] = useState('');
+    const [probeLoading, setProbeLoading] = useState(false);
+    const [availableModels, setAvailableModels] = useState<string[]>([]);
 
     useEffect(() => {
         setBaseUrl(value?.baseUrl || '');
@@ -98,6 +100,25 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
         }
     };
 
+    const handleProbeModels = async () => {
+        const url = baseUrl.trim();
+        if (!url) { setStatus('先填接口地址'); return; }
+        setProbeLoading(true);
+        try {
+            const list = await fetchAvailableImageModels(url, apiKey);
+            setAvailableModels(list);
+            if (list.length === 0) {
+                setStatus('没探测到生图模型，你可以手动输入（该接口可能不支持 /models 或鉴权失败）');
+            } else {
+                setStatus(`探测到 ${list.length} 个生图模型：${list.join('、')}`);
+                // 如果当前 model 为空，自动选第一个
+                if (!model.trim()) setModel(list[0]);
+            }
+        } finally {
+            setProbeLoading(false);
+        }
+    };
+
     return (
         <div className="api-connection-compact space-y-3" data-image-generation-settings>
             <p className="text-[10px] text-slate-400 leading-relaxed px-1">
@@ -132,14 +153,45 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
 
             <label className="block">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">模型</span>
-                <input
-                    value={model}
-                    onChange={event => setModel(event.target.value)}
-                    placeholder="dall-e-3 / gpt-image-1 / flux"
-                    autoCapitalize="off"
-                    spellCheck={false}
-                    className="mt-1.5 w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
-                />
+                <div className="mt-1.5 flex gap-2">
+                    <input
+                        value={model}
+                        onChange={event => setModel(event.target.value)}
+                        placeholder={availableModels.length > 0 ? '从探测到的列表里选，或手动输入' : 'dall-e-3 / gpt-image-1 / flux'}
+                        autoCapitalize="off"
+                        spellCheck={false}
+                        list="available-image-models"
+                        className="flex-1 bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
+                    />
+                    <button
+                        type="button"
+                        onClick={() => void handleProbeModels()}
+                        disabled={probeLoading || !baseUrl.trim()}
+                        title="自动探测该接口可用的生图模型"
+                        className="px-3 py-2.5 rounded-xl border border-slate-200/60 text-slate-500 text-xs font-bold disabled:opacity-40 whitespace-nowrap"
+                    >
+                        {probeLoading ? '探测中…' : '🔍 探测模型'}
+                    </button>
+                </div>
+                {availableModels.length > 0 && (
+                    <datalist id="available-image-models">
+                        {availableModels.map(m => <option key={m} value={m} />)}
+                    </datalist>
+                )}
+                {availableModels.length > 0 && (
+                    <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
+                        {availableModels.map(m => (
+                            <button
+                                key={m}
+                                type="button"
+                                onClick={() => setModel(m)}
+                                className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
+                            >
+                                {m}
+                            </button>
+                        ))}
+                    </div>
+                )}
             </label>
 
             <label className="block">

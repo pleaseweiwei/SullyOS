@@ -222,3 +222,28 @@ export async function generateImageDetailed(
         clearTimeout(timer);
     }
 }
+
+/**
+ * 向 OpenAI 兼容接口探测可用的生图模型列表（GET {baseUrl}/models）。
+ * 只返回名字里带生图关键词的；拿不到就返回空数组。
+ */
+export async function fetchAvailableImageModels(baseUrl: string, apiKey?: string): Promise<string[]> {
+    const url = `${String(baseUrl || '').trim().replace(/\/+$/, '')}/models`;
+    if (!url) return [];
+    try {
+        const res = await fetch(url, {
+            method: 'GET',
+            headers: apiKey?.trim() ? { Authorization: `Bearer ${apiKey.trim()}` } : {},
+        });
+        if (!res.ok) return [];
+        const json = await res.json();
+        const items: any[] = Array.isArray(json?.data) ? json.data : [];
+        const keywordRe = /(dall|image|flux|sdxl|sd3|stable|kolors|wanx|ideogram|replicate|playground|midjourney|imagen)/i;
+        return items
+            .map(m => String(m?.id || ''))
+            .filter(id => keywordRe.test(id))
+            .sort();
+    } catch {
+        return [];
+    }
+}
