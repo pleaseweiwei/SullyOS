@@ -25,6 +25,10 @@ export interface SillyTavernConvertedCharacter {
     systemPrompt: string;
     /** 世界观与设定（落到 SullyOS 的 worldview）。 */
     worldview: string;
+    /** 开场白（酒馆卡 first_mes）：落到 SullyOS 角色的 firstMes，首次打开聊天时作为第一条消息。 */
+    firstMes: string;
+    /** 备选开场白（酒馆卡 alternate_greetings）。 */
+    alternateGreetings: string[];
 }
 
 export interface SillyTavernCardImport {
@@ -186,6 +190,11 @@ export function convertSillyTavernCard(parsed: UnknownRecord, now = Date.now()):
         : [];
     const category = text(book?.name).trim() || `${name} 的世界书`;
 
+    // 开场白：酒馆卡的 first_mes（V3 在 data.first_mes，旧卡平铺在顶层），
+    // alternate_greetings 是一组备选开场白，一并收进来但当前只展示主开场白。
+    const firstMes = text(root.first_mes).trim();
+    const alternateGreetings = keywordList(root.alternate_greetings).map(item => item.trim()).filter(Boolean);
+
     const worldbooks = rawEntries.flatMap((raw, index): Worldbook[] => {
         if (!isRecord(raw)) return [];
         if (!text(raw.content).trim()) return [];
@@ -197,6 +206,8 @@ export function convertSillyTavernCard(parsed: UnknownRecord, now = Date.now()):
             name,
             systemPrompt: persona,
             worldview: text(root.scenario).trim(),
+            firstMes,
+            alternateGreetings,
         },
         worldbooks,
         worldbookCategory: category,

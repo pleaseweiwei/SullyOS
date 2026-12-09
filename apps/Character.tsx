@@ -1251,6 +1251,10 @@ ${isInitialGeneration ? `
                   description: '',
                   systemPrompt: converted.character.systemPrompt,
                   worldview: converted.character.worldview,
+                  firstMes: converted.character.firstMes || undefined,
+                  alternateGreetings: converted.character.alternateGreetings.length
+                      ? converted.character.alternateGreetings
+                      : undefined,
                   memories: [],
                   refinedMemories: {},
                   activeMemoryMonths: [],

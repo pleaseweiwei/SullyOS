@@ -3199,6 +3199,11 @@ export interface CharacterProfile {
   chatShowRemark?: boolean;
   systemPrompt: string;
   worldview?: string;
+  /** 角色卡导入的开场白（酒馆卡 first_mes）：首次打开聊天且一条消息都没有时，
+   *  作为第一条角色消息落库显示。空 = 不预置开场白。随角色卡导出。 */
+  firstMes?: string;
+  /** 备选开场白（酒馆卡 alternate_greetings），目前仅保存，暂不参与展示。 */
+  alternateGreetings?: string[];
   /** 角色分组：指向 CharacterGroup.id；空或指向已删分组 = 未分组。仅本地组织用，不随角色卡导出 */
   groupId?: string;
   memories: MemoryFragment[];

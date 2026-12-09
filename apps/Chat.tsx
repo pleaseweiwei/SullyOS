@@ -257,6 +257,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const historyJumpUnlockTimerRef = useRef<number | null>(null);
     const historyWindowScrollEnabledRef = useRef(false);
     const activeCharIdRef = useRef(activeCharacterId);
+    // 本次会话里已经给某个角色预置过开场白（firstMes），避免反复落库。
+    const seededOpeningRef = useRef<Set<string>>(new Set());
     // 流式预览接棒过的正式消息在当前会话内始终跳过入场动画，避免后续 DB 刷新时动画类又被加回来。
     const streamPreviewHandoverIdsRef = useRef<Set<number>>(new Set());
     const registerStreamPreviewHandover = useCallback((charId: string, messageIds: number[]) => {
@@ -1169,6 +1171,38 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             const exhausted = recent.length < fetchLimit;
             setTotalMsgCount(exhausted ? chatScopeMsgs.length : totalCount);
             setMessages(chatScopeMsgs.slice(-requestedVisibleCount));
+
+            // 首次打开一个角色且一条消息都没有时，把角色卡的开场白（firstMes）落库成
+            // 第一条角色消息，之后正常参与上下文与语音。每个角色本次会话只落一次。
+            if (
+                currentChar?.firstMes
+                && chatScopeMsgs.length === 0
+                && totalCount === 0
+                && activeCharIdRef.current === charIdAtStart
+                && !seededOpeningRef.current.has(charIdAtStart)
+            ) {
+                seededOpeningRef.current.add(charIdAtStart);
+                const opening = currentChar.firstMes
+                    .replace(/\{\{char\}\}/gi, currentChar.name)
+                    .replace(/\{\{user\}\}/gi, userProfile?.name || '你');
+                void (async () => {
+                    try {
+                        await DB.saveMessage({
+                            charId: charIdAtStart,
+                            role: 'assistant',
+                            type: 'text',
+                            content: opening,
+                            metadata: { fromFirstMes: true },
+                        } as any);
+                        if (activeCharIdRef.current !== charIdAtStart) return;
+                        const seeded = await DB.getRecentMessagesByCharId(charIdAtStart, 200);
+                        if (activeCharIdRef.current !== charIdAtStart) return;
+                        const visible = seeded.filter(m => isVisibleChatMessage(m, !!charRef.current?.hideSystemLogs));
+                        setMessages(visible.slice(-requestedVisibleCount));
+                        setTotalMsgCount(visible.length);
+                    } catch (e) { console.warn('[Chat] seed opening failed', e); }
+                })();
+            }
         };
         try {
             const { messages: recent, totalCount } = await DB.getRecentMessagesWithCount(activeCharacterId, fetchLimit, accept);
