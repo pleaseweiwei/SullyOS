@@ -417,7 +417,7 @@ interface OSContextType {
    * 清不掉返回 cloud-cleanup-failed 且**不删本地**（调用方弹「重试 / 仍然删除」，
    * 「仍然删除」= 传 { force: true } 放行）。没有任务的角色维持本地直删的快路径。
    */
-  deleteCharacter: (id: string, options?: { force?: boolean }) => Promise<DeleteCharacterResult>;
+  deleteCharacter: (id: string, options?: { force?: boolean; deleteWorldbookIds?: string[] }) => Promise<DeleteCharacterResult>;
   setActiveCharacterId: (id: string) => void;
 
   // 角色分组（神经链接"文件夹"，与群聊 groups 无关）
@@ -3713,7 +3713,7 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
       return updated;
     });
   };
-  const deleteCharacter = async (id: string, options?: { force?: boolean }): Promise<DeleteCharacterResult> => {
+  const deleteCharacter = async (id: string, options?: { force?: boolean; deleteWorldbookIds?: string[] }): Promise<DeleteCharacterResult> => {
     const target = characters.find(c => c.id === id);
     const retirement = target ? await retireCloudCharacter(target) : { status: 'skipped' as const };
     const managed = retirement.status === 'accepted' || retirement.status === 'failed';
@@ -3802,19 +3802,23 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     VRScheduler.stop?.(id);
     setCharacters(prev => { const remaining = prev.filter(c => c.id !== id); if (remaining.length > 0 && activeCharacterId === id) { setActiveCharacterId(remaining[0].id); } return remaining; });
     await DB.deleteCharacter(id);
-    // 世界书随角色清理：只删「仅被这个角色挂载」的书；还有别的角色在用的必须留着。
+    // 世界书随角色清理：只删用户勾选的、确实是这张角色卡带来的、且没有别的角色在用的书。
+    // 公共库 / 用户自建书没有 cardOwnerId，永远不会被连带删除。
     try {
-        const remainingCharacters = await DB.getAllCharacters();
-        const stillMounted = new Set<string>();
-        for (const char of remainingCharacters) {
-            for (const book of char.mountedWorldbooks || []) stillMounted.add(book.id);
-        }
-        const orphanIds = [...new Set((target?.mountedWorldbooks || []).map(book => book.id))]
-            .filter(bookId => !stillMounted.has(bookId));
-        if (orphanIds.length > 0) {
-            for (const bookId of orphanIds) await DB.deleteWorldbook(bookId);
-            setWorldbooks(prev => prev.filter(book => !orphanIds.includes(book.id)));
-            addToast(`已连带清理 ${orphanIds.length} 本只属于 ta 的世界书`, 'info');
+        const requested = new Set(options?.deleteWorldbookIds ?? []);
+        if (requested.size > 0) {
+            const remainingCharacters = await DB.getAllCharacters();
+            const stillMounted = new Set<string>();
+            for (const char of remainingCharacters) {
+                for (const book of char.mountedWorldbooks || []) stillMounted.add(book.id);
+            }
+            const ownedIds = new Set(worldbooks.filter(book => book.cardOwnerId === id).map(book => book.id));
+            const orphanIds = [...requested].filter(bookId => ownedIds.has(bookId) && !stillMounted.has(bookId));
+            if (orphanIds.length > 0) {
+                for (const bookId of orphanIds) await DB.deleteWorldbook(bookId);
+                setWorldbooks(prev => prev.filter(book => !orphanIds.includes(book.id)));
+                addToast(`已连带清理 ${orphanIds.length} 本只属于 ta 的世界书`, 'info');
+            }
         }
     } catch (err) {
         console.warn('[deleteCharacter] 世界书残留清理失败（不影响角色删除）', err);

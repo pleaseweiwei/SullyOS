@@ -1379,6 +1379,12 @@ export interface Worldbook extends WorldbookEntryConfig {
     category: string; 
     createdAt: number;
     updatedAt: number;
+    /**
+     * 由角色卡导入时自动创建的世界书记录来源角色 id。
+     * 只用于「删除角色时可选清理它自带的书」；用户自己建的书、公共库的书没有这个字段，
+     * 永远不会被角色删除连带清掉。不随世界书导出，也不进分享。
+     */
+    cardOwnerId?: string;
 }
 
 // --- NOVEL / CO-WRITING TYPES ---

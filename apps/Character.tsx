@@ -13,6 +13,7 @@ import { AppID, CharacterProfile, CharacterExportData, UserImpression, MemoryFra
 import { SlidersHorizontal, SpeakerHigh, Books, BookOpen } from '@phosphor-icons/react';
 import Modal from '../components/os/Modal';
 import Switch from '../components/os/Switch';
+import Checkbox from '../components/os/Checkbox';
 import BackButton from '../components/os/BackButton';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import { processImage } from '../utils/file';
@@ -186,6 +187,20 @@ const Character: React.FC<{ profileCharacterId?: string }> = ({ profileCharacter
   const [showBatchModal, setShowBatchModal] = useState(false); 
   // 云端 amsg2 任务没清干净、本地删除被拦下的角色 → 弹「重试 / 仍然删除」二次确认。
   const [cloudCleanupFailTarget, setCloudCleanupFailTarget] = useState<string | null>(null);
+  // 删除角色时，列出这张角色卡自带、可选一起删的世界书；默认全勾，用户可取消。
+  const [worldbookDeletePrompt, setWorldbookDeletePrompt] = useState<{ charId: string; charName: string } | null>(null);
+  const [worldbookDeleteChecked, setWorldbookDeleteChecked] = useState<Set<string>>(new Set());
+  // 云端清理失败后重试时要沿用用户刚才勾选的世界书，不能用空列表再删一次。
+  const pendingDeleteWorldbookIdsRef = useRef<string[] | undefined>(undefined);
+  // 只有「角色卡导入时创建」的书才允许连带删除；用户自建 / 公共库的书没有 cardOwnerId，永远不动。
+  const ownedWorldbookCandidates = (charId: string) => {
+      const owned = new Set(worldbooks.filter(book => book.cardOwnerId === charId).map(book => book.id));
+      const target = characters.find(char => char.id === charId);
+      return (target?.mountedWorldbooks || [])
+          .filter(book => owned.has(book.id))
+          .map(book => ({ id: book.id, title: book.title || '未命名设定' }));
+  };
+  const worldbookDeleteCandidates = worldbookDeletePrompt ? ownedWorldbookCandidates(worldbookDeletePrompt.charId) : [];
   // 删除要先 await 云端任务取消（名下有 amsg2 任务时），期间锁住按钮防连点。
   const [isDeleting, setIsDeleting] = useState(false);
   const [showTimeAwareAmsgModal, setShowTimeAwareAmsgModal] = useState(false);
@@ -1087,14 +1102,21 @@ ${isInitialGeneration ? `
   // 真正执行删除。新版 Worker 先停用云端归属，清理操作受理后才放行本地删除，
   // 清不掉返回 cloud-cleanup-failed 且本地未删 → 转进「重试 / 仍然删除」弹窗；
   // force=true 是用户在那个弹窗里选了「仍然删除」，放行本地删除。
-  const runDeleteCharacter = async (targetId: string, force = false) => {
+  const runDeleteCharacter = async (targetId: string, force = false, deleteWorldbookIds?: string[]) => {
+      // 首次删除时记下用户勾选；云端失败进入「重试 / 仍然删除」时沿用同一份选择。
+      if (deleteWorldbookIds !== undefined) pendingDeleteWorldbookIdsRef.current = deleteWorldbookIds;
+      const worldbookIds = pendingDeleteWorldbookIdsRef.current;
       setIsDeleting(true);
       try {
-          const result = await deleteCharacter(targetId, force ? { force: true } : undefined);
+          const result = await deleteCharacter(targetId, {
+              ...(force ? { force: true } : {}),
+              ...(worldbookIds ? { deleteWorldbookIds: worldbookIds } : {}),
+          });
           if (result.status === 'cloud-cleanup-failed') {
               setCloudCleanupFailTarget(targetId);
               return;
           }
+          pendingDeleteWorldbookIdsRef.current = undefined;
           setCloudCleanupFailTarget(null);
           addToast(result.cloudUnconfirmed ? '本地角色已删除，云端清理未确认，请到设置里的云端数据管理重试。' : result.cloudPending ? '角色已删除，云端清理已受理，可在设置里查看进度。' : '连接已断开', result.cloudUnconfirmed ? 'error' : 'success');
       } finally {
@@ -1102,16 +1124,25 @@ ${isInitialGeneration ? `
       }
   };
 
-  // 和删消息共用同一个确认框（useConfirmDialog），不再单独手写一套 Modal。
+  // 角色卡自带世界书时，用带勾选框的删除弹窗；没有自带书才走原来的纯文本确认。
   const requestDeleteCharacter = async (targetId: string) => {
       if (isDeleting) return;
+      const candidates = ownedWorldbookCandidates(targetId);
+      if (candidates.length > 0) {
+          setWorldbookDeleteChecked(new Set(candidates.map(book => book.id)));
+          setWorldbookDeletePrompt({
+              charId: targetId,
+              charName: characters.find(char => char.id === targetId)?.name || '这个角色',
+          });
+          return;
+      }
       const confirmed = await requestConfirm({
           title: '断开连接',
           message: '确定要删除与该角色的所有连接吗？该操作不可恢复，记忆将被清空，仅对 TA 可见的专属表情分类也会一并删除。',
           confirmText: '断开连接',
           variant: 'danger',
       });
-      if (confirmed) void runDeleteCharacter(targetId);
+      if (confirmed) void runDeleteCharacter(targetId, false, []);
   };
 
   const handleExportCard = async () => {
@@ -1196,15 +1227,16 @@ ${isInitialGeneration ? `
                   throw new Error('无法识别这个角色卡：支持糯米机角色卡，以及酒馆（SillyTavern）V2/V3 角色卡 JSON。');
               }
               const converted = convertSillyTavernCard(parsed);
+              const importedId = `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
               const targetMeta = resolveWorldbookCategoryMeta(worldbooks, converted.worldbookCategory);
               const mountedFromCard: NonNullable<CharacterProfile['mountedWorldbooks']> = [];
               for (const wb of converted.worldbooks) {
-                  const book: Worldbook = { ...wb, ...targetMeta };
+                  const book: Worldbook = { ...wb, ...targetMeta, cardOwnerId: importedId };
                   await addWorldbook(book);
                   mountedFromCard.push(toMountedWorldbook(book));
               }
               const imported: CharacterProfile = {
-                  id: `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                  id: importedId,
                   name: converted.character.name,
                   avatar: pngAvatar || generateAvatar(converted.character.name),
                   description: '',
@@ -1233,6 +1265,7 @@ ${isInitialGeneration ? `
           // Sync mounted worldbooks into the global worldbook app so they
           // appear under their original category (or the character's name
           // as a sensible fallback when the card has no category set).
+          const newCharId = `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
           const library = new Map(worldbooks.map(book => [book.id, book]));
           const incomingMounted: NonNullable<CharacterProfile['mountedWorldbooks']> = [];
           const fallbackCategory = `${data.name || '导入角色'} 的世界书`;
@@ -1255,6 +1288,7 @@ ${isInitialGeneration ? `
                   category,
                   createdAt: Date.now(),
                   updatedAt: Date.now(),
+                  cardOwnerId: newCharId,
               };
               await addWorldbook(book);
               library.set(book.id, book);
@@ -1264,7 +1298,7 @@ ${isInitialGeneration ? `
 
           const newChar: CharacterProfile = {
               ...safeData,
-              id: `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+              id: newCharId,
               memories: [],
               refinedMemories: {},
               activeMemoryMonths: [],
@@ -2312,6 +2346,49 @@ ${isInitialGeneration ? `
             </div>
         </Modal>
 
+
+        {/* 删除角色时，一并选择要不要删掉这张角色卡自带的世界书（公共库的书不在此列）。 */}
+        <Modal
+            isOpen={!!worldbookDeletePrompt}
+            title="断开连接"
+            onClose={() => setWorldbookDeletePrompt(null)}
+            footer={<div className="flex gap-2 w-full">
+                <button
+                    onClick={() => setWorldbookDeletePrompt(null)}
+                    className="flex-1 py-3 bg-slate-100 text-slate-600 rounded-2xl font-bold"
+                >取消</button>
+                <button
+                    onClick={() => {
+                        const prompt = worldbookDeletePrompt;
+                        if (!prompt || isDeleting) return;
+                        setWorldbookDeletePrompt(null);
+                        void runDeleteCharacter(prompt.charId, false, [...worldbookDeleteChecked]);
+                    }}
+                    className="flex-1 py-3 bg-red-500 text-white font-bold rounded-2xl shadow-lg shadow-red-200"
+                >断开连接</button>
+            </div>}
+        >
+            <p className="text-sm text-slate-600 leading-relaxed py-2">
+                确定要删除与 <span className="font-bold">{worldbookDeletePrompt?.charName}</span> 的所有连接吗？该操作不可恢复，记忆将被清空。
+            </p>
+            <div className="mt-2">
+                <p className="text-xs text-slate-400 leading-relaxed mb-2">这个角色卡自带的世界书，勾选的会一起删除；取消勾选则保留在世界书库里。</p>
+                {worldbookDeleteCandidates.map(book => (
+                    <Checkbox
+                        key={book.id}
+                        checked={worldbookDeleteChecked.has(book.id)}
+                        onChange={next => setWorldbookDeleteChecked(prev => {
+                            const nextSet = new Set(prev);
+                            if (next) nextSet.add(book.id); else nextSet.delete(book.id);
+                            return nextSet;
+                        })}
+                        label={<span className="text-sm text-slate-700 break-all">{book.title}</span>}
+                        className="w-full py-2 px-1"
+                        aria-label={`删除世界书 ${book.title}`}
+                    />
+                ))}
+            </div>
+        </Modal>
 
         {/* 云端 amsg2 任务没清干净时删除会被拦下（不然已删角色的推送之后还会弹出来），
             在这里给出重试或强行放行的选择。 */}
