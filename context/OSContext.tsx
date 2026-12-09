@@ -3802,6 +3802,23 @@ export const OSProvider: React.FC<{ children: React.ReactNode }> = ({ children }
     VRScheduler.stop?.(id);
     setCharacters(prev => { const remaining = prev.filter(c => c.id !== id); if (remaining.length > 0 && activeCharacterId === id) { setActiveCharacterId(remaining[0].id); } return remaining; });
     await DB.deleteCharacter(id);
+    // 世界书随角色清理：只删「仅被这个角色挂载」的书；还有别的角色在用的必须留着。
+    try {
+        const remainingCharacters = await DB.getAllCharacters();
+        const stillMounted = new Set<string>();
+        for (const char of remainingCharacters) {
+            for (const book of char.mountedWorldbooks || []) stillMounted.add(book.id);
+        }
+        const orphanIds = [...new Set((target?.mountedWorldbooks || []).map(book => book.id))]
+            .filter(bookId => !stillMounted.has(bookId));
+        if (orphanIds.length > 0) {
+            for (const bookId of orphanIds) await DB.deleteWorldbook(bookId);
+            setWorldbooks(prev => prev.filter(book => !orphanIds.includes(book.id)));
+            addToast(`已连带清理 ${orphanIds.length} 本只属于 ta 的世界书`, 'info');
+        }
+    } catch (err) {
+        console.warn('[deleteCharacter] 世界书残留清理失败（不影响角色删除）', err);
+    }
     // 表情分类不随角色级联删除会留下「幽灵专属包」：单聊面板被可见性过滤掉（删不掉），
     // 群聊面板/提示词却还能看到。删完角色顺手按剩余角色清一次残留（详见 DB.cleanupEmojiResidue）。
     try {

@@ -202,3 +202,89 @@ export function convertSillyTavernCard(parsed: UnknownRecord, now = Date.now()):
         worldbookCategory: category,
     };
 }
+
+const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/** 扫 PNG 的 tEXt / iTXt 块，返回「关键字 → 文本」。不校验 CRC，读到坏块就停。 */
+function readPngTextChunks(bytes: Uint8Array): Map<string, string> {
+    const chunks = new Map<string, string>();
+    if (bytes.length < 8 || PNG_SIGNATURE.some((byte, index) => bytes[index] !== byte)) return chunks;
+    const decoder = new TextDecoder('utf-8');
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let offset = 8; offset + 8 <= bytes.length;) {
+        const length = view.getUint32(offset);
+        const type = decoder.decode(bytes.subarray(offset + 4, offset + 8));
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + length;
+        if (dataEnd + 4 > bytes.length) break;
+        const data = bytes.subarray(dataStart, dataEnd);
+        if (type === 'tEXt') {
+            const zero = data.indexOf(0);
+            if (zero > 0) chunks.set(decoder.decode(data.subarray(0, zero)), decoder.decode(data.subarray(zero + 1)));
+        } else if (type === 'iTXt') {
+            const zero = data.indexOf(0);
+            if (zero > 0 && zero + 3 <= data.length) {
+                const keyword = decoder.decode(data.subarray(0, zero));
+                const compressed = data[zero + 1];
+                let cursor = zero + 3; // 跳过压缩标志与压缩方法
+                const languageEnd = data.indexOf(0, cursor);
+                if (languageEnd < 0) { offset = dataEnd + 4; continue; }
+                cursor = languageEnd + 1;
+                const translatedEnd = data.indexOf(0, cursor);
+                if (translatedEnd < 0) { offset = dataEnd + 4; continue; }
+                cursor = translatedEnd + 1;
+                // 只认未压缩的 iTXt；压缩文本需要解压，而酒馆导出默认不压缩。
+                if (compressed === 0) chunks.set(keyword, decoder.decode(data.subarray(cursor)));
+            }
+        } else if (type === 'IEND') {
+            break;
+        }
+        offset = dataEnd + 4;
+    }
+    return chunks;
+}
+
+function base64ToUtf8(value: string): string | null {
+    try {
+        const binary = atob(value.trim());
+        return new TextDecoder('utf-8').decode(Uint8Array.from(binary, ch => ch.charCodeAt(0)));
+    } catch {
+        return null;
+    }
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+    let binary = '';
+    const step = 0x8000;
+    for (let index = 0; index < bytes.length; index += step) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + step));
+    }
+    return btoa(binary);
+}
+
+/**
+ * 从酒馆 PNG 卡里取出角色 JSON。
+ *
+ * 酒馆把整张角色卡 JSON 用 base64 塞进 PNG 的 tEXt / iTXt 块，关键字通常是 chara
+ * （部分工具用 ccv3）。同时返回整张 PNG 的 data URL，导入时直接当角色头像。
+ * 取不到（不是酒馆卡 / 块被压缩 / JSON 损坏）时返回 null，由调用方保留原始报错。
+ */
+export function extractSillyTavernCardFromPng(bytes: Uint8Array): { card: unknown; avatar: string } | null {
+    const chunks = readPngTextChunks(bytes);
+    for (const keyword of ['chara', 'ccv3']) {
+        const raw = chunks.get(keyword);
+        if (!raw) continue;
+        let card: unknown = null;
+        try { card = JSON.parse(raw); } catch { /* 酒馆卡通常是 base64，往下再解一次 */ }
+        if (!card) {
+            const decoded = base64ToUtf8(raw);
+            if (decoded) {
+                try { card = JSON.parse(decoded); } catch { /* 不是合法 JSON，换下一个关键字 */ }
+            }
+        }
+        if (isRecord(card)) {
+            return { card, avatar: `data:image/png;base64,${bytesToBase64(bytes)}` };
+        }
+    }
+    return null;
+}

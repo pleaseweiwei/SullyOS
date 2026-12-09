@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { convertSillyTavernCard, isSillyTavernCard } from './sillyTavernCard';
+import { convertSillyTavernCard, extractSillyTavernCardFromPng, isSillyTavernCard } from './sillyTavernCard';
 
 const v3Card = {
     spec: 'chara_card_v3',
@@ -118,5 +118,45 @@ describe('convertSillyTavernCard', () => {
         expect(cat.position).toBe(1);
         expect(cat.order).toBe(66);
         expect(cat.sourceUid).toBe(1);
+    });
+});
+
+/** 拼一张只有 tEXt 块的最小 PNG；解析器不校验 CRC，这里 CRC 填 0 即可。 */
+function pngWithText(keyword: string, value: string): Uint8Array {
+    const encoder = new TextEncoder();
+    const keywordBytes = encoder.encode(keyword);
+    const valueBytes = encoder.encode(value);
+    const data = new Uint8Array(keywordBytes.length + 1 + valueBytes.length);
+    data.set(keywordBytes);
+    data[keywordBytes.length] = 0;
+    data.set(valueBytes, keywordBytes.length + 1);
+
+    const chunk = new Uint8Array(12 + data.length);
+    new DataView(chunk.buffer).setUint32(0, data.length);
+    chunk.set(encoder.encode('tEXt'), 4);
+    chunk.set(data, 8);
+
+    const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const end = new Uint8Array([0, 0, 0, 0, 73, 69, 78, 68, 0, 0, 0, 0]);
+    const output = new Uint8Array(signature.length + chunk.length + end.length);
+    output.set(signature);
+    output.set(chunk, signature.length);
+    output.set(end, signature.length + chunk.length);
+    return output;
+}
+
+describe('extractSillyTavernCardFromPng', () => {
+    it('从 tEXt 的 chara（base64 JSON）里取出角色卡，并把整图当头像', () => {
+        const base64 = Buffer.from(JSON.stringify(v3Card), 'utf8').toString('base64');
+        const extracted = extractSillyTavernCardFromPng(pngWithText('chara', base64));
+
+        expect(extracted).not.toBeNull();
+        expect((extracted!.card as typeof v3Card).data.name).toBe('周锦宁');
+        expect(extracted!.avatar.startsWith('data:image/png;base64,')).toBe(true);
+    });
+
+    it('没有角色卡块的普通 PNG 返回 null', () => {
+        expect(extractSillyTavernCardFromPng(pngWithText('Comment', '普通图片'))).toBeNull();
+        expect(extractSillyTavernCardFromPng(new Uint8Array([1, 2, 3]))).toBeNull();
     });
 });

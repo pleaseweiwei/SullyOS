@@ -47,7 +47,7 @@ import {
 } from '../utils/amsg2TimeAwarenessGate';
 import { buildWorldbookCatalog, resolveWorldbookCategoryMeta, toMountedWorldbook, WORLDBOOK_DEFAULT_CATEGORY, type WorldbookPackage } from '../utils/worldbook';
 import { stripSensitiveCardFields } from '../utils/characterCard';
-import { convertSillyTavernCard, isSillyTavernCard } from '../utils/sillyTavernCard';
+import { convertSillyTavernCard, extractSillyTavernCardFromPng, isSillyTavernCard } from '../utils/sillyTavernCard';
 import { generateAvatar } from '../utils/defaultAvatar';
 import { shareOrDownloadFile } from '../utils/shareExport';
 import { readShareText } from '../utils/pngShare';
@@ -1172,7 +1172,17 @@ ${isInitialGeneration ? `
       if (!file) return;
 
       try {
-          const rawText = await readShareText(file, 'character');
+          let rawText: string;
+          let pngAvatar: string | undefined;
+          try {
+              rawText = await readShareText(file, 'character');
+          } catch (err) {
+              // 不是 SullyOS 分享图时，再按酒馆 PNG 卡取一次 JSON；仍取不到就把原始报错抛回去。
+              const st = extractSillyTavernCardFromPng(new Uint8Array(await file.arrayBuffer()));
+              if (!st) throw err;
+              rawText = JSON.stringify(st.card);
+              pngAvatar = st.avatar;
+          }
           let parsed: any;
           try {
               parsed = JSON.parse(rawText);
@@ -1196,7 +1206,7 @@ ${isInitialGeneration ? `
               const imported: CharacterProfile = {
                   id: `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
                   name: converted.character.name,
-                  avatar: generateAvatar(converted.character.name),
+                  avatar: pngAvatar || generateAvatar(converted.character.name),
                   description: '',
                   systemPrompt: converted.character.systemPrompt,
                   worldview: converted.character.worldview,
