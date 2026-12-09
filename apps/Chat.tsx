@@ -198,6 +198,22 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const activeCharacterId=homePhone?.characterId??liveTrial?.characterId??osActiveCharacterId;
     const savedCharacter = characters.find(c=>c.id===activeCharacterId) || characters[0];
     const char = useMemo(()=>liveTrial && savedCharacter ? {...savedCharacter,...liveTrial.patch} : savedCharacter,[savedCharacter,liveTrial]);
+    // 角色的全部开场白：主开场白 first_mes + 备选 alternate_greetings，去重去空。
+    const greetings = useMemo<string[]>(() => {
+        if (!char) return [];
+        const raw = [char.firstMes, ...(char.alternateGreetings || [])];
+        const seen = new Set<string>();
+        const out: string[] = [];
+        for (const g of raw) {
+            const t = (g || '').trim();
+            if (!t) continue;
+            const key = t.replace(/\s+/g, ' ');
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push(t);
+        }
+        return out;
+    }, [char?.firstMes, char?.alternateGreetings]);
     const sendProgress = useSyncExternalStore(subscribeChatSendProgress, () => getChatSendProgress(activeCharacterId), () => null);
     const osTheme = useMemo(()=>homePhone?homePhoneAppearance(baseOsTheme):resolveDecorationTheme(baseOsTheme,char),[baseOsTheme,char,!!homePhone]);
     const localDateKey = useLocalDateKey();
@@ -259,6 +275,8 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     const activeCharIdRef = useRef(activeCharacterId);
     // 本次会话里已经给某个角色预置过开场白（firstMes），避免反复落库。
     const seededOpeningRef = useRef<Set<string>>(new Set());
+    // 切换开场白时记住当前选中的序号（按 charId），用于 ‹ › 循环。
+    const greetingIndexRef = useRef<Map<string, number>>(new Map());
     // 流式预览接棒过的正式消息在当前会话内始终跳过入场动画，避免后续 DB 刷新时动画类又被加回来。
     const streamPreviewHandoverIdsRef = useRef<Set<number>>(new Set());
     const registerStreamPreviewHandover = useCallback((charId: string, messageIds: number[]) => {
@@ -1172,18 +1190,22 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             setTotalMsgCount(exhausted ? chatScopeMsgs.length : totalCount);
             setMessages(chatScopeMsgs.slice(-requestedVisibleCount));
 
-            // 首次打开一个角色且一条消息都没有时，把角色卡的开场白（firstMes）落库成
-            // 第一条角色消息，之后正常参与上下文与语音。每个角色本次会话只落一次。
+            // 首次打开一个角色且一条消息都没有时，把角色卡的开场白（firstMes + 备选）
+            // 的第一条落库成第一条角色消息，之后正常参与上下文与语音。每角色本次会话只落一次。
+            const allGreetings = [currentChar?.firstMes, ...(currentChar?.alternateGreetings || [])]
+                .map((g) => (g || '').trim()).filter(Boolean);
+            const firstGreeting = allGreetings[0];
             if (
-                currentChar?.firstMes
+                firstGreeting
                 && chatScopeMsgs.length === 0
                 && totalCount === 0
                 && activeCharIdRef.current === charIdAtStart
                 && !seededOpeningRef.current.has(charIdAtStart)
             ) {
                 seededOpeningRef.current.add(charIdAtStart);
-                const opening = currentChar.firstMes
-                    .replace(/\{\{char\}\}/gi, currentChar.name)
+                greetingIndexRef.current.set(charIdAtStart, 0);
+                const opening = firstGreeting
+                    .replace(/\{\{char\}\}/gi, currentChar!.name)
                     .replace(/\{\{user\}\}/gi, userProfile?.name || '你');
                 void (async () => {
                     try {
@@ -1192,7 +1214,7 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                             role: 'assistant',
                             type: 'text',
                             content: opening,
-                            metadata: { fromFirstMes: true },
+                            metadata: { fromFirstMes: true, greetingIndex: 0 },
                         } as any);
                         if (activeCharIdRef.current !== charIdAtStart) return;
                         const seeded = await DB.getRecentMessagesByCharId(charIdAtStart, 200);
@@ -1222,6 +1244,38 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
             } catch { /* give up silently */ }
         }
     }, [activeCharacterId]);
+
+    // 切换开场白（‹ ›）：只在对话还没真正开始（用户没发过言、也没有 AI 正式回复）时可用。
+    // 删除当前 fromFirstMes 消息，换成 greetings 里的下一条/上一条并落库。
+    const [switchingGreeting, setSwitchingGreeting] = useState(false);
+    const handleSwitchGreeting = useCallback(async (direction: 1 | -1) => {
+        if (!char || greetings.length === 0 || switchingGreeting) return;
+        const charId = char.id;
+        setSwitchingGreeting(true);
+        try {
+            const existing = messages.filter(m => (m.metadata as any)?.fromFirstMes);
+            const storedIdx = existing[0] ? (existing[0].metadata as any)?.greetingIndex : undefined;
+            const idx = typeof storedIdx === 'number' ? storedIdx : 0;
+            const nextIdx = (idx + direction + greetings.length) % greetings.length;
+            greetingIndexRef.current.set(charId, nextIdx);
+            if (existing.length) await DB.deleteMessages(existing.map(m => m.id));
+            const text = greetings[nextIdx]
+                .replace(/\{\{char\}\}/gi, char.name)
+                .replace(/\{\{user\}\}/gi, userProfile?.name || '你');
+            await DB.saveMessage({
+                charId,
+                role: 'assistant',
+                type: 'text',
+                content: text,
+                metadata: { fromFirstMes: true, greetingIndex: nextIdx },
+            } as any);
+            await reloadMessages(visibleCountRef.current);
+        } catch (e) {
+            console.warn('[Chat] switch greeting failed', e);
+        } finally {
+            setSwitchingGreeting(false);
+        }
+    }, [char, greetings, messages, switchingGreeting, userProfile, reloadMessages]);
 
     useEffect(() => {
         if (activeCharacterId) {
@@ -3786,6 +3840,15 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
     }, [activeCharacterId, renderedMessages, streamingBubbles]);
 
     const collapsedCount = Math.max(0, totalMsgCount - displayMessages.length);
+    // 开场白切换：对话尚未真正开始（用户没发言、也没有 AI 正式回复）时才显示 ‹ ›。
+    const currentGreetingIndex = (() => {
+        const seeded = renderedMessages.find(m => (m.metadata as any)?.fromFirstMes);
+        const idx = seeded ? (seeded.metadata as any)?.greetingIndex : undefined;
+        return typeof idx === 'number' ? idx : 0;
+    })();
+    const conversationStarted = renderedMessages.some(m =>
+        m.role === 'user' || (m.role === 'assistant' && !(m.metadata as any)?.fromFirstMes));
+    const canSwitchGreeting = greetings.length > 0 && !conversationStarted && !switchingGreeting && !isTyping && !instantChatPending;
     const hasOlderHistoryWindow = windowedFocusMsgId !== null && !!historyWindowRange && historyWindowRange.start > 0;
     const hasNewerHistoryWindow = windowedFocusMsgId !== null && !!historyWindowRange && historyWindowRange.end < chatDisplayMessages.length;
 
@@ -4404,6 +4467,25 @@ const Chat: React.FC<{homePhone?:HomePhoneChatProps}> = ({homePhone}) => {
                 {/* 续答没有新的用户气泡，才在输入栏上沿显示同一个紧凑状态。 */}
                 {!selectionMode && !sendProgressInList && sendProgress && !['accepted', 'cancelled'].includes(sendProgress.phase) &&
                     <div className="text-right px-4 text-[10px] text-slate-400"><ChatSendProgress phase={sendProgress.phase} /></div>}
+
+                {/* 开场白切换：只有对话还没开始时显示，‹ › 在多个开场白之间循环。 */}
+                {canSwitchGreeting && (
+                    <div className="flex items-center justify-center gap-3 px-4 py-1.5 text-[11px] text-slate-500">
+                        <button
+                            type="button"
+                            onClick={() => handleSwitchGreeting(-1)}
+                            disabled={greetings.length < 2 || switchingGreeting}
+                            className="px-2.5 py-0.5 rounded-full bg-white/70 border border-slate-200 hover:bg-white disabled:opacity-40"
+                        >‹</button>
+                        <span>开场白 {currentGreetingIndex + 1} / {greetings.length}</span>
+                        <button
+                            type="button"
+                            onClick={() => handleSwitchGreeting(1)}
+                            disabled={greetings.length < 2 || switchingGreeting}
+                            className="px-2.5 py-0.5 rounded-full bg-white/70 border border-slate-200 hover:bg-white disabled:opacity-40"
+                        >›</button>
+                    </div>
+                )}
 
                 <ChatInputArea
                     compactHome={!!homePhone}
