@@ -1,0 +1,483 @@
+/* 朋友圈：微信朋友圈式的信息流，自带安全区（PhoneShell 已把本 App 加入自理名单）。 */
+.moments-app {
+    --m-bg: #f7f7f7;
+    --m-card: #ffffff;
+    --m-ink: #181818;
+    --m-muted: #9a9a9a;
+    --m-blue: #576b95;
+    --m-line: #ededed;
+    --m-social: #f3f3f5;
+    --m-cover-from: #4b6e8a;
+    --m-cover-to: #8fb3c7;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--m-bg);
+    color: var(--m-ink);
+    font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+}
+.moments-app[data-dark='true'] {
+    --m-bg: #111111;
+    --m-card: #1c1c1e;
+    --m-ink: #ededed;
+    --m-muted: #7d7d82;
+    --m-blue: #8ba0c8;
+    --m-line: #2a2a2c;
+    --m-social: #26262a;
+    --m-cover-from: #1d2b36;
+    --m-cover-to: #3d5a6b;
+}
+.moments-app * { box-sizing: border-box; }
+.moments-app button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.moments-app button:disabled { opacity: 0.45; cursor: default; }
+.moments-app input, .moments-app select, .moments-app textarea { font: inherit; color: inherit; }
+
+.moments-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+.moments-scroll::-webkit-scrollbar { width: 0; height: 0; }
+
+/* ─── 封面 ─── */
+.moments-cover {
+    position: relative;
+    height: 34vh;
+    min-height: 210px;
+    max-height: 320px;
+    background: linear-gradient(135deg, var(--m-cover-from), var(--m-cover-to));
+    cursor: pointer;
+    overflow: visible;
+}
+.moments-cover-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.moments-cover-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    color: rgba(255, 255, 255, 0.85);
+    font-size: 12px;
+}
+.moments-cover-shade {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.18));
+    pointer-events: none;
+}
+.moments-me {
+    position: absolute;
+    right: 16px;
+    bottom: -28px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    z-index: 2;
+}
+.moments-me-name {
+    color: #fff;
+    font-size: 16px;
+    font-weight: 600;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+    max-width: 60vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.moments-me-avatar {
+    display: block;
+    border-radius: 12px;
+    padding: 2px;
+    background: var(--m-bg);
+}
+.moments-me-avatar .moments-avatar { border-radius: 10px; }
+
+.moments-avatar {
+    border-radius: 6px;
+    object-fit: cover;
+    display: block;
+    flex-shrink: 0;
+    background: var(--m-social);
+}
+.moments-avatar-fallback {
+    display: grid;
+    place-items: center;
+    color: #fff;
+    font-weight: 600;
+    background: linear-gradient(135deg, #7f9db8, #4b6e8a);
+}
+
+/* ─── 信息流 ─── */
+.moments-feed {
+    padding-top: 38px;
+    padding-bottom: calc(28px + var(--safe-bottom, 0px));
+    min-height: 40vh;
+}
+.moments-post {
+    display: flex;
+    gap: 12px;
+    padding: 16px 16px 14px;
+    border-bottom: 1px solid var(--m-line);
+    background: var(--m-card);
+    animation: moments-post-in 0.18s ease-out;
+}
+@keyframes moments-post-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .moments-post { animation: none; }
+}
+.moments-post-left { padding-top: 2px; }
+.moments-post-main { flex: 1; min-width: 0; }
+.moments-post-author { color: var(--m-blue); font-size: 15px; font-weight: 600; line-height: 1.3; }
+.moments-post-text {
+    margin: 6px 0 0;
+    font-size: 15px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.moments-post-images {
+    margin-top: 9px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+    max-width: 100%;
+}
+.moments-post-images img {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    border-radius: 3px;
+    background: var(--m-social);
+    display: block;
+}
+.moments-post-images.count-1 { grid-template-columns: minmax(0, 62%); }
+.moments-post-images.count-1 img { aspect-ratio: 4 / 3; }
+.moments-post-images.count-2,
+.moments-post-images.count-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 68%; }
+
+.moments-post-location {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    color: var(--m-blue);
+    font-size: 12px;
+    line-height: 1.4;
+}
+.moments-post-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+    color: var(--m-muted);
+    font-size: 12px;
+}
+.moments-private-tag {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--m-social);
+    font-size: 11px;
+}
+.moments-post-actions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.moments-action-btn {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 28px;
+    border-radius: 6px;
+    color: var(--m-blue);
+    transition: background-color 0.15s ease;
+}
+.moments-action-btn:active { background: var(--m-social); }
+.moments-action-btn.active { color: #e8534a; }
+.moments-more-wrap { position: relative; }
+.moments-more-menu {
+    position: absolute;
+    right: 0;
+    top: 30px;
+    z-index: 5;
+    min-width: 96px;
+    background: var(--m-card);
+    border: 1px solid var(--m-line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    overflow: hidden;
+}
+.moments-more-menu button {
+    display: block;
+    width: 100%;
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 14px;
+}
+.moments-more-menu button:active { background: var(--m-social); }
+.moments-more-menu button + button { border-top: 1px solid var(--m-line); }
+
+.moments-social-box {
+    margin-top: 9px;
+    padding: 8px 10px;
+    border-radius: 5px;
+    background: var(--m-social);
+    font-size: 13px;
+    line-height: 1.6;
+}
+.moments-likes {
+    display: flex;
+    align-items: flex-start;
+    gap: 5px;
+    color: var(--m-blue);
+}
+.moments-likes svg { flex-shrink: 0; margin-top: 3px; }
+.moments-comments { margin-top: 4px; }
+.moments-likes + .moments-comments { padding-top: 6px; border-top: 1px solid var(--m-line); margin-top: 6px; }
+.moments-comment + .moments-comment { margin-top: 2px; }
+.moments-comment-body {
+    display: block;
+    width: 100%;
+    text-align: left;
+    font-size: 13px;
+    line-height: 1.6;
+    word-break: break-word;
+    border-radius: 3px;
+}
+.moments-comment-body:active { background: rgba(0, 0, 0, 0.05); }
+.moments-comment-name { color: var(--m-blue); font-weight: 500; }
+.moments-comment-reply { color: var(--m-blue); }
+.moments-comment-text { color: var(--m-ink); }
+
+.moments-empty {
+    padding: 56px 24px;
+    text-align: center;
+    color: var(--m-muted);
+    font-size: 14px;
+    line-height: 1.8;
+}
+.moments-empty p { margin: 0; font-size: 15px; color: var(--m-ink); }
+.moments-empty span { font-size: 13px; }
+.moments-end {
+    padding: 18px 0 calc(10px + var(--safe-bottom, 0px));
+    text-align: center;
+    color: var(--m-muted);
+    font-size: 12px;
+}
+
+/* ─── 顶部悬浮按钮 ─── */
+.moments-topbar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 8;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    padding: calc(var(--chrome-top, 24px) + 4px) 14px 0;
+    pointer-events: none;
+}
+.moments-topbtn {
+    pointer-events: auto;
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+.moments-topbtn:active { background: rgba(0, 0, 0, 0.45); }
+
+/* ─── 评论输入条 ─── */
+.moments-comment-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 12;
+    padding: 8px 12px calc(8px + var(--safe-bottom, 0px));
+    background: var(--m-card);
+    border-top: 1px solid var(--m-line);
+    box-shadow: 0 -4px 18px rgba(0, 0, 0, 0.06);
+}
+.moments-comment-bar-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+    color: var(--m-muted);
+    font-size: 12px;
+}
+.moments-comment-bar-hint button { color: var(--m-muted); display: grid; place-items: center; }
+.moments-comment-bar-row { display: flex; gap: 8px; align-items: center; }
+.moments-comment-bar-row input {
+    flex: 1;
+    min-width: 0;
+    padding: 9px 12px;
+    border-radius: 18px;
+    border: 1px solid var(--m-line);
+    background: var(--m-social);
+    outline: none;
+    font-size: 14px;
+}
+.moments-send {
+    padding: 8px 14px;
+    border-radius: 18px;
+    background: #07c160;
+    color: #fff;
+    font-size: 14px;
+    font-weight: 600;
+}
+.moments-send:disabled { background: #9ae0b6; }
+
+/* ─── 发布页 ─── */
+.moments-compose {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    background: var(--m-bg);
+    padding-top: var(--chrome-top, 24px);
+    padding-bottom: var(--safe-bottom, 0px);
+    animation: moments-compose-in 0.2s ease-out;
+}
+@keyframes moments-compose-in {
+    from { transform: translateY(12px); opacity: 0; }
+    to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .moments-compose { animation: none; }
+}
+.moments-compose-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--m-line);
+    background: var(--m-card);
+}
+.moments-compose-head > button {
+    min-width: 52px;
+    text-align: left;
+    font-size: 15px;
+    color: var(--m-ink);
+}
+.moments-compose-head strong { font-size: 16px; }
+.moments-compose-head .moments-publish {
+    text-align: right;
+    padding: 6px 14px;
+    border-radius: 6px;
+    background: #07c160;
+    color: #fff;
+    font-weight: 600;
+}
+.moments-compose-head .moments-publish:disabled { background: #9ae0b6; }
+.moments-compose-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px calc(20px + var(--safe-bottom, 0px));
+}
+.moments-compose-body textarea {
+    width: 100%;
+    border: 0;
+    outline: none;
+    resize: none;
+    background: transparent;
+    font-size: 16px;
+    line-height: 1.6;
+    padding: 4px 0 12px;
+}
+.moments-compose-images {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 16px;
+}
+.moments-compose-image {
+    position: relative;
+    border-radius: 6px;
+    overflow: hidden;
+    aspect-ratio: 1 / 1;
+    background: var(--m-social);
+}
+.moments-compose-image img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.moments-compose-image button {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 20px;
+    height: 20px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.55);
+    color: #fff;
+}
+.moments-add-image {
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1 / 1;
+    border-radius: 6px;
+    border: 1px dashed var(--m-line);
+    background: var(--m-card);
+    color: var(--m-muted);
+}
+.moments-compose-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 0;
+    border-top: 1px solid var(--m-line);
+    font-size: 14px;
+    color: var(--m-ink);
+}
+.moments-compose-row > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--m-muted);
+    flex-shrink: 0;
+}
+.moments-compose-row input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    text-align: right;
+    font-size: 14px;
+}
+.moments-compose-row select {
+    border: 0;
+    outline: none;
+    background: transparent;
+    font-size: 14px;
+    text-align-last: right;
+}

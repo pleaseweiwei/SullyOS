@@ -446,6 +446,13 @@ iOS 安装包里没有微博接入，哔哔设置里没有「微博与真实内�
 ### 绑定角色微博
 给角色绑定微博 → 在其主页设置填 UID 或主页地址、保存开启 → 手动同步 → 按该角色身份混排。同步本身不会写进角色记忆，也不会替用户在真实微博发帖。iOS 安装包里没有绑定角色微博。
 
+## 朋友圈 | 动态 | 发朋友圈 | 封面 | 点赞 | 评论
+能力：封面与个人主页、图文动态、点赞与楼中楼评论、以角色身份发帖
+核对：[MomentsApp.tsx](../apps/MomentsApp.tsx)、[moments.ts](../utils/moments.ts)
+
+### 发动态与互动
+朋友圈从桌面图标进入。点封面可以更换封面；右上角相机发图文，能加定位和可见范围（公开 / 仅自己可见），也可以选择以某个角色身份发布。动态下方可点赞、评论，点别人的评论可以回复。自己的动态点「…」能编辑或删除。
+
 ## 见面 | 约会 | 剧情剧场 | OBSERVE
 能力：陪伴体验预设、本场文风与场景、可编辑行动建议、感知场景、观测面板、挂起见面、剧情剧场、剧场事件盒拆开与回退、场景布置的浅色阅读与头像、iPhone 返回
 核对：[DateSettings.tsx](../components/date/DateSettings.tsx)、[DateApp.tsx](../apps/DateApp.tsx)、[StoryTheaterSession.tsx](../components/date/story/StoryTheaterSession.tsx)、[StoryArchivePanel.tsx](../components/date/story/StoryArchivePanel.tsx)、[date-observe.md](date-observe.md)、[date-leave-reminder.md](date-leave-reminder.md)

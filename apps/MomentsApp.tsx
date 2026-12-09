@@ -1,0 +1,579 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+    ArrowLeft,
+    Camera,
+    ChatCircle,
+    DotsThree,
+    Heart,
+    ImageSquare,
+    MapPin,
+    Plus,
+    X,
+} from '@phosphor-icons/react';
+import { useOS } from '../context/OSContext';
+import { useConfirmDialog } from '../hooks/useConfirmDialog';
+import {
+    USER_AUTHOR_ID,
+    deleteMomentPost,
+    listMomentPosts,
+    loadMomentSettings,
+    newMomentId,
+    putMomentPost,
+    saveMomentSettings,
+    type MomentAuthor,
+    type MomentComment,
+    type MomentPost,
+    type MomentSettings,
+    type MomentVisibility,
+} from '../utils/moments';
+import './moments.css';
+
+const MAX_IMAGES = 9;
+
+function compressImage(file: File, maxSize = 1440, quality = 0.82): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => {
+                const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+                const canvas = document.createElement('canvas');
+                canvas.width = Math.max(1, Math.round(img.width * scale));
+                canvas.height = Math.max(1, Math.round(img.height * scale));
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(String(reader.result));
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                resolve(canvas.toDataURL('image/jpeg', quality));
+            };
+            img.onerror = () => reject(new Error('图片读取失败'));
+            img.src = String(reader.result);
+        };
+        reader.onerror = () => reject(reader.error || new Error('图片读取失败'));
+        reader.readAsDataURL(file);
+    });
+}
+
+function relativeTime(ts: number): string {
+    const diff = Date.now() - ts;
+    if (diff < 60_000) return '刚刚';
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
+    if (diff < 172_800_000) return '昨天';
+    const date = new Date(ts);
+    const sameYear = date.getFullYear() === new Date().getFullYear();
+    return sameYear ? `${date.getMonth() + 1}月${date.getDate()}日` : `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+function Avatar({ src, name, size = 42 }: { src?: string; name: string; size?: number }) {
+    if (src) {
+        return <img className="moments-avatar" src={src} alt={name} style={{ width: size, height: size }} />;
+    }
+    return (
+        <div className="moments-avatar moments-avatar-fallback" style={{ width: size, height: size, fontSize: size * 0.42 }}>
+            {(name || '?').slice(0, 1)}
+        </div>
+    );
+}
+
+interface CommentDraft {
+    postId: string;
+    replyTo?: MomentComment;
+}
+
+function PostCard({
+    post,
+    isMine,
+    onLike,
+    onStartComment,
+    onDelete,
+    onEdit,
+}: {
+    post: MomentPost;
+    isMine: boolean;
+    onLike: () => void;
+    onStartComment: (replyTo?: MomentComment) => void;
+    onDelete: () => void;
+    onEdit: () => void;
+}) {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const liked = post.likes.some(like => like.id === USER_AUTHOR_ID);
+
+    return (
+        <article className="moments-post">
+            <div className="moments-post-left">
+                <Avatar src={post.author.avatar} name={post.author.name} />
+            </div>
+            <div className="moments-post-main">
+                <div className="moments-post-author">{post.author.name}</div>
+                {post.text && <p className="moments-post-text">{post.text}</p>}
+                {post.images.length > 0 && (
+                    <div className={`moments-post-images count-${Math.min(post.images.length, 9)}`}>
+                        {post.images.map((src, index) => (
+                            <img key={index} src={src} alt={`图片 ${index + 1}`} loading="lazy" />
+                        ))}
+                    </div>
+                )}
+                {post.location && (
+                    <div className="moments-post-location">
+                        <MapPin size={13} weight="fill" />
+                        <span>{post.location}</span>
+                    </div>
+                )}
+                <div className="moments-post-meta">
+                    <span>{relativeTime(post.createdAt)}</span>
+                    {post.visibility === 'private' && <span className="moments-private-tag">仅自己可见</span>}
+                    <div className="moments-post-actions">
+                        <button
+                            className={`moments-action-btn${liked ? ' active' : ''}`}
+                            onClick={onLike}
+                            aria-label={liked ? '取消点赞' : '点赞'}
+                        >
+                            <Heart size={18} weight={liked ? 'fill' : 'regular'} />
+                        </button>
+                        <button className="moments-action-btn" onClick={() => onStartComment()} aria-label="评论">
+                            <ChatCircle size={18} />
+                        </button>
+                        {isMine && (
+                            <div className="moments-more-wrap">
+                                <button className="moments-action-btn" onClick={() => setMenuOpen(v => !v)} aria-label="更多操作">
+                                    <DotsThree size={20} weight="bold" />
+                                </button>
+                                {menuOpen && (
+                                    <div className="moments-more-menu">
+                                        <button onClick={() => { setMenuOpen(false); onEdit(); }}>编辑</button>
+                                        <button onClick={() => { setMenuOpen(false); onDelete(); }}>删除</button>
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                </div>
+                {(post.likes.length > 0 || post.comments.length > 0) && (
+                    <div className="moments-social-box">
+                        {post.likes.length > 0 && (
+                            <div className="moments-likes">
+                                <Heart size={14} weight="fill" />
+                                <span>{post.likes.map(like => like.name).join('，')}</span>
+                            </div>
+                        )}
+                        {post.comments.length > 0 && (
+                            <div className="moments-comments">
+                                {post.comments.map(comment => (
+                                    <div className="moments-comment" key={comment.id}>
+                                        <button className="moments-comment-body" onClick={() => onStartComment(comment)}>
+                                            <span className="moments-comment-name">{comment.authorName}</span>
+                                            {comment.replyToName && <span className="moments-comment-reply"> 回复 {comment.replyToName}</span>}
+                                            <span className="moments-comment-text">：{comment.text}</span>
+                                        </button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+            </div>
+        </article>
+    );
+}
+
+export default function MomentsApp() {
+    const { closeApp, characters, userProfile, theme } = useOS();
+    const { requestConfirm, confirmDialog } = useConfirmDialog();
+    const [posts, setPosts] = useState<MomentPost[]>([]);
+    const [settings, setSettings] = useState<MomentSettings | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [saving, setSaving] = useState(false);
+
+    // 发帖/编辑
+    const [composeOpen, setComposeOpen] = useState(false);
+    const [editing, setEditing] = useState<MomentPost | null>(null);
+    const [draftText, setDraftText] = useState('');
+    const [draftImages, setDraftImages] = useState<string[]>([]);
+    const [draftLocation, setDraftLocation] = useState('');
+    const [draftVisibility, setDraftVisibility] = useState<MomentVisibility>('public');
+    const [draftAuthorId, setDraftAuthorId] = useState(USER_AUTHOR_ID);
+
+    // 评论
+    const [commentDraft, setCommentDraft] = useState<CommentDraft | null>(null);
+    const [commentText, setCommentText] = useState('');
+
+    const coverInputRef = useRef<HTMLInputElement | null>(null);
+    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    const commentInputRef = useRef<HTMLInputElement | null>(null);
+
+    const authors = useMemo<MomentAuthor[]>(() => {
+        const me: MomentAuthor = {
+            id: USER_AUTHOR_ID,
+            name: userProfile.name || '我',
+            avatar: userProfile.avatar || '',
+            kind: 'user',
+        };
+        const characterAuthors = characters
+            .filter(character => character.name)
+            .map<MomentAuthor>(character => ({
+                id: character.id,
+                name: character.name,
+                avatar: character.avatar || '',
+                kind: 'character',
+            }));
+        return [me, ...characterAuthors];
+    }, [characters, userProfile.name, userProfile.avatar]);
+
+    const activeAuthor = authors.find(author => author.id === draftAuthorId) || authors[0];
+
+    useEffect(() => {
+        let alive = true;
+        (async () => {
+            try {
+                const [loadedPosts, loadedSettings] = await Promise.all([listMomentPosts(), loadMomentSettings()]);
+                if (!alive) return;
+                setPosts(loadedPosts);
+                setSettings(loadedSettings);
+            } catch (error) {
+                console.error('[Moments] 加载失败', error);
+            } finally {
+                if (alive) setLoading(false);
+            }
+        })();
+        return () => { alive = false; };
+    }, []);
+
+    useEffect(() => {
+        if (!commentDraft) return;
+        const timer = window.setTimeout(() => commentInputRef.current?.focus(), 60);
+        return () => window.clearTimeout(timer);
+    }, [commentDraft]);
+
+    const openCompose = (post?: MomentPost) => {
+        if (post) {
+            setEditing(post);
+            setDraftText(post.text);
+            setDraftImages(post.images);
+            setDraftLocation(post.location || '');
+            setDraftVisibility(post.visibility);
+            setDraftAuthorId(post.author.id);
+        } else {
+            setEditing(null);
+            setDraftText('');
+            setDraftImages([]);
+            setDraftLocation('');
+            setDraftVisibility('public');
+            setDraftAuthorId(USER_AUTHOR_ID);
+        }
+        setComposeOpen(true);
+    };
+
+    const closeCompose = () => {
+        if (saving) return;
+        setComposeOpen(false);
+        setEditing(null);
+    };
+
+    const persistPost = async (updated: MomentPost) => {
+        await putMomentPost(updated);
+        setPosts(prev => {
+            const exists = prev.some(post => post.id === updated.id);
+            const next = exists ? prev.map(post => (post.id === updated.id ? updated : post)) : [updated, ...prev];
+            return next.sort((a, b) => b.createdAt - a.createdAt);
+        });
+    };
+
+    const publish = async () => {
+        if (!activeAuthor) return;
+        const text = draftText.trim();
+        if (!text && draftImages.length === 0) return;
+        setSaving(true);
+        try {
+            if (editing) {
+                await persistPost({
+                    ...editing,
+                    text,
+                    images: draftImages,
+                    location: draftLocation.trim() || undefined,
+                    visibility: draftVisibility,
+                    updatedAt: Date.now(),
+                });
+            } else {
+                const post: MomentPost = {
+                    id: newMomentId('moment'),
+                    author: activeAuthor,
+                    text,
+                    images: draftImages,
+                    location: draftLocation.trim() || undefined,
+                    visibility: draftVisibility,
+                    createdAt: Date.now(),
+                    likes: [],
+                    comments: [],
+                    source: activeAuthor.kind === 'user' ? 'manual' : 'character',
+                };
+                await persistPost(post);
+            }
+            setComposeOpen(false);
+            setEditing(null);
+        } catch (error) {
+            console.error('[Moments] 发布失败', error);
+            window.alert('发布失败，请稍后重试');
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handlePickImages = async (files: FileList | null) => {
+        if (!files || files.length === 0) return;
+        const room = MAX_IMAGES - draftImages.length;
+        if (room <= 0) return;
+        const picked = Array.from(files).slice(0, room);
+        try {
+            const compressed = await Promise.all(picked.map(file => compressImage(file)));
+            setDraftImages(prev => [...prev, ...compressed].slice(0, MAX_IMAGES));
+        } catch (error) {
+            console.error('[Moments] 图片处理失败', error);
+            window.alert('有图片读取失败，请换一张试试');
+        } finally {
+            if (imageInputRef.current) imageInputRef.current.value = '';
+        }
+    };
+
+    const handlePickCover = async (file: File | undefined) => {
+        if (!file) return;
+        try {
+            const compressed = await compressImage(file, 1080, 0.8);
+            const next = await saveMomentSettings(compressed);
+            setSettings(next);
+        } catch (error) {
+            console.error('[Moments] 封面上传失败', error);
+            window.alert('封面上传失败，请稍后重试');
+        } finally {
+            if (coverInputRef.current) coverInputRef.current.value = '';
+        }
+    };
+
+    const toggleLike = async (post: MomentPost) => {
+        const liked = post.likes.some(like => like.id === USER_AUTHOR_ID);
+        const me = authors[0];
+        const likes = liked
+            ? post.likes.filter(like => like.id !== USER_AUTHOR_ID)
+            : [...post.likes, { id: USER_AUTHOR_ID, name: me.name, kind: 'user' as const }];
+        try {
+            await persistPost({ ...post, likes });
+        } catch (error) {
+            console.error('[Moments] 点赞失败', error);
+        }
+    };
+
+    const openComment = (post: MomentPost, replyTo?: MomentComment) => {
+        setCommentDraft({ postId: post.id, replyTo });
+        setCommentText('');
+    };
+
+    const submitComment = async () => {
+        if (!commentDraft) return;
+        const text = commentText.trim();
+        if (!text) return;
+        const post = posts.find(item => item.id === commentDraft.postId);
+        if (!post) return;
+        const me = authors[0];
+        const comment: MomentComment = {
+            id: newMomentId('cmt'),
+            authorId: USER_AUTHOR_ID,
+            authorName: me.name,
+            authorAvatar: me.avatar,
+            authorKind: 'user',
+            text,
+            createdAt: Date.now(),
+            replyToId: commentDraft.replyTo?.id,
+            replyToName: commentDraft.replyTo?.authorName,
+        };
+        try {
+            await persistPost({ ...post, comments: [...post.comments, comment] });
+            setCommentDraft(null);
+            setCommentText('');
+        } catch (error) {
+            console.error('[Moments] 评论失败', error);
+            window.alert('评论失败，请稍后重试');
+        }
+    };
+
+    const removePost = async (post: MomentPost) => {
+        const confirmed = await requestConfirm({
+            title: '删除这条动态？',
+            message: '动态下的点赞和评论会一起删除，无法恢复。',
+            confirmText: '删除',
+            variant: 'danger',
+        });
+        if (!confirmed) return;
+        try {
+            await deleteMomentPost(post.id);
+            setPosts(prev => prev.filter(item => item.id !== post.id));
+        } catch (error) {
+            console.error('[Moments] 删除失败', error);
+            window.alert('删除失败，请稍后重试');
+        }
+    };
+
+    const me = authors[0];
+    const commentingPost = commentDraft ? posts.find(post => post.id === commentDraft.postId) : null;
+
+    return (
+        <div className="moments-app" data-dark={theme.darkMode ? 'true' : 'false'}>
+            <input
+                ref={coverInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={event => handlePickCover(event.target.files?.[0])}
+            />
+            <input
+                ref={imageInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={event => handlePickImages(event.target.files)}
+            />
+
+            <div className="moments-scroll">
+                <header className="moments-cover" onClick={() => coverInputRef.current?.click()}>
+                    {settings?.cover ? (
+                        <img className="moments-cover-img" src={settings.cover} alt="朋友圈封面" />
+                    ) : (
+                        <div className="moments-cover-placeholder">
+                            <Camera size={30} weight="light" />
+                            <span>点这里换封面</span>
+                        </div>
+                    )}
+                    <div className="moments-cover-shade" />
+                    <div className="moments-me">
+                        <div className="moments-me-name">{me.name}</div>
+                        <span className="moments-me-avatar">
+                            <Avatar src={me.avatar} name={me.name} size={62} />
+                        </span>
+                    </div>
+                </header>
+
+                <div className="moments-feed">
+                    {loading && <div className="moments-empty">正在加载动态…</div>}
+                    {!loading && posts.length === 0 && (
+                        <div className="moments-empty">
+                            <p>这里还没有动态</p>
+                            <span>点右上角相机，发出第一条朋友圈</span>
+                        </div>
+                    )}
+                    {posts.map(post => (
+                        <PostCard
+                            key={post.id}
+                            post={post}
+                            isMine={post.author.id === USER_AUTHOR_ID}
+                            onLike={() => toggleLike(post)}
+                            onStartComment={replyTo => openComment(post, replyTo)}
+                            onDelete={() => removePost(post)}
+                            onEdit={() => openCompose(post)}
+                        />
+                    ))}
+                    {posts.length > 0 && <div className="moments-end">— 已经到底啦 —</div>}
+                </div>
+            </div>
+
+            <div className="moments-topbar">
+                <button className="moments-topbtn" onClick={closeApp} aria-label="返回桌面">
+                    <ArrowLeft size={20} weight="bold" />
+                </button>
+                <button className="moments-topbtn" onClick={() => openCompose()} aria-label="发朋友圈">
+                    <Camera size={20} weight="fill" />
+                </button>
+            </div>
+
+            {commentDraft && commentingPost && (
+                <div className="moments-comment-bar">
+                    <div className="moments-comment-bar-hint">
+                        {commentDraft.replyTo ? `回复 ${commentDraft.replyTo.authorName}` : `评论 ${commentingPost.author.name}`}
+                        <button onClick={() => setCommentDraft(null)} aria-label="取消评论"><X size={14} /></button>
+                    </div>
+                    <div className="moments-comment-bar-row">
+                        <input
+                            ref={commentInputRef}
+                            value={commentText}
+                            onChange={event => setCommentText(event.target.value)}
+                            onKeyDown={event => { if (event.key === 'Enter') void submitComment(); }}
+                            placeholder="说点什么…"
+                            maxLength={200}
+                        />
+                        <button className="moments-send" disabled={!commentText.trim()} onClick={() => void submitComment()}>
+                            发送
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            {composeOpen && (
+                <div className="moments-compose">
+                    <div className="moments-compose-head">
+                        <button onClick={closeCompose}>取消</button>
+                        <strong>发布动态</strong>
+                        <button
+                            className="moments-publish"
+                            disabled={saving || (!draftText.trim() && draftImages.length === 0)}
+                            onClick={() => void publish()}
+                        >
+                            {saving ? '发布中…' : '发表'}
+                        </button>
+                    </div>
+                    <div className="moments-compose-body">
+                        {!editing && authors.length > 1 && (
+                            <label className="moments-compose-row">
+                                <span>以谁的身份</span>
+                                <select value={draftAuthorId} onChange={event => setDraftAuthorId(event.target.value)}>
+                                    {authors.map(author => (
+                                        <option key={author.id} value={author.id}>{author.name}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        )}
+                        <textarea
+                            value={draftText}
+                            onChange={event => setDraftText(event.target.value)}
+                            placeholder="这一刻的想法…"
+                            rows={4}
+                            maxLength={2000}
+                        />
+                        <div className="moments-compose-images">
+                            {draftImages.map((src, index) => (
+                                <div className="moments-compose-image" key={index}>
+                                    <img src={src} alt={`待发布图片 ${index + 1}`} />
+                                    <button onClick={() => setDraftImages(prev => prev.filter((_, i) => i !== index))} aria-label="移除图片">
+                                        <X size={13} weight="bold" />
+                                    </button>
+                                </div>
+                            ))}
+                            {draftImages.length < MAX_IMAGES && (
+                                <button className="moments-add-image" onClick={() => imageInputRef.current?.click()}>
+                                    <Plus size={22} />
+                                </button>
+                            )}
+                        </div>
+                        <label className="moments-compose-row">
+                            <span><MapPin size={15} /> 所在位置</span>
+                            <input
+                                value={draftLocation}
+                                onChange={event => setDraftLocation(event.target.value)}
+                                placeholder="不显示位置"
+                                maxLength={40}
+                            />
+                        </label>
+                        <label className="moments-compose-row">
+                            <span><ImageSquare size={15} /> 谁可以看</span>
+                            <select value={draftVisibility} onChange={event => setDraftVisibility(event.target.value as MomentVisibility)}>
+                                <option value="public">公开</option>
+                                <option value="private">仅自己可见</option>
+                            </select>
+                        </label>
+                    </div>
+                </div>
+            )}
+            {confirmDialog}
+        </div>
+    );
+}
