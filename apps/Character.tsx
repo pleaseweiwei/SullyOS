@@ -47,6 +47,8 @@ import {
 } from '../utils/amsg2TimeAwarenessGate';
 import { buildWorldbookCatalog, resolveWorldbookCategoryMeta, toMountedWorldbook, WORLDBOOK_DEFAULT_CATEGORY, type WorldbookPackage } from '../utils/worldbook';
 import { stripSensitiveCardFields } from '../utils/characterCard';
+import { convertSillyTavernCard, isSillyTavernCard } from '../utils/sillyTavernCard';
+import { generateAvatar } from '../utils/defaultAvatar';
 import { shareOrDownloadFile } from '../utils/shareExport';
 import { readShareText } from '../utils/pngShare';
 import { confirmExportSafety } from '../utils/exportGuard';
@@ -1170,13 +1172,48 @@ ${isInitialGeneration ? `
       if (!file) return;
 
       try {
-          let data: CharacterExportData;
+          const rawText = await readShareText(file, 'character');
+          let parsed: any;
           try {
-              data = JSON.parse(await readShareText(file, 'character'));
-              if (data?.type !== 'sully_character_card') throw new Error();
+              parsed = JSON.parse(rawText);
           } catch {
-              throw new Error('糯米机仅支持导入糯米机专用格式角色卡，无法导入酒馆角色卡。');
+              throw new Error('无法读取这个文件：它不是有效的 JSON 角色卡。');
           }
+
+          // 酒馆（SillyTavern）角色卡：没有 SullyOS 卡标记时，按 V2/V3 格式转换成人设 + 世界书。
+          if (parsed?.type !== 'sully_character_card') {
+              if (!isSillyTavernCard(parsed)) {
+                  throw new Error('无法识别这个角色卡：支持糯米机角色卡，以及酒馆（SillyTavern）V2/V3 角色卡 JSON。');
+              }
+              const converted = convertSillyTavernCard(parsed);
+              const targetMeta = resolveWorldbookCategoryMeta(worldbooks, converted.worldbookCategory);
+              const mountedFromCard: NonNullable<CharacterProfile['mountedWorldbooks']> = [];
+              for (const wb of converted.worldbooks) {
+                  const book: Worldbook = { ...wb, ...targetMeta };
+                  await addWorldbook(book);
+                  mountedFromCard.push(toMountedWorldbook(book));
+              }
+              const imported: CharacterProfile = {
+                  id: `char-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+                  name: converted.character.name,
+                  avatar: generateAvatar(converted.character.name),
+                  description: '',
+                  systemPrompt: converted.character.systemPrompt,
+                  worldview: converted.character.worldview,
+                  memories: [],
+                  refinedMemories: {},
+                  activeMemoryMonths: [],
+                  mountedWorldbooks: mountedFromCard,
+              } as CharacterProfile;
+              await DB.saveCharacter(imported);
+              trackEvent('导入角色卡');
+              setTimeout(() => window.location.reload(), 500);
+              const mountedSuffix = mountedFromCard.length > 0 ? `，并挂上 ${mountedFromCard.length} 条世界书设定` : '';
+              addToast(`酒馆角色 ${imported.name} 导入成功${mountedSuffix}`, 'success');
+              return;
+          }
+
+          const data = parsed as CharacterExportData;
 
           // 导入侧同样剥离凭据 / 美化 / 语言 / 运行时状态：即便对方给的是旧版
           // 角色卡（把 API 密钥等私密字段一起打包了），也不会被写进本地角色，
