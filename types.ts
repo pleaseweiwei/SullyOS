@@ -42,6 +42,7 @@ export enum AppID {
   WorldHome = 'world_home', // 家园 — 同世界观多角色共同生活的大世界（观测驱动演绎，每角色独立 LLM 调用 + NPC 世界引擎）
   LifeRecord = 'life_record', // 生活记录 — 独立全景日历与日常健康轻打卡（饮食/锻炼跟练/饮水/睡眠/生理期/药盒/待办/记账）
   Moments = 'moments', // 朋友圈 — 用户与角色的生活动态流（发帖/点赞/评论/自动发帖）
+  Relations = 'relations', // 关系网 — 角色与路人的社会关系图（可自动生成/手动连线）
 }
 
 export interface SystemLogContext {
@@ -418,6 +419,15 @@ export type DialogueApiConfig = Pick<APIConfig, 'baseUrl' | 'apiKey' | 'model' |
   presetFp?: string;
 };
 
+/** 全局生图接口（OpenAI 兼容 images/generations），配置后所有需要 AI 配图的位置共用。 */
+export interface ImageGenerationApiConfig {
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  /** 出图尺寸，如 1024x1024。 */
+  size: string;
+}
+
 export interface APIConfig {
   apiType?: 'openai' | 'anthropic';
   /** 主对话绑定的预设 ID；内联字段同步保留最新生效值供全仓读取与正式版兼容。 */
@@ -429,6 +439,8 @@ export interface APIConfig {
   apiKey: string;
   // 可选识图中转：给不支持 image_url 的主模型补视觉能力。
   visionApi?: VisionApiConfig;
+  // 可选全局生图接口：朋友圈配图、路人头像等需要生成图片的地方共用；未配置则维持原样。
+  imageGenerationApi?: ImageGenerationApiConfig;
   companionVideoApi?: CompanionVideoApiConfig;
   companionVideoProfiles?: Partial<Record<NonNullable<CompanionVideoApiConfig['provider']>, CompanionVideoApiConfig>>;
   companionVideoProvider?: CompanionVideoApiConfig['provider'];

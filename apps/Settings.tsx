@@ -117,6 +117,8 @@ import {
     getSttProviderLabel,
 } from '../utils/speechToText';
 import { describeImageWithVisionApi, VISION_API_TEST_IMAGE_DATA_URL, visionApiConfigFromPreset } from '../utils/visionApi';
+import { isImageGenerationReady } from '../utils/imageGeneration';
+import ImageGenerationSettings from '../components/settings/ImageGenerationSettings';
 import {
     FIRECRAWL_API_KEYS_URL,
     getFirecrawlApiKey,
@@ -1081,7 +1083,7 @@ const Settings: React.FC = () => {
   const [exportUserScope, setExportUserScope] = useState<'current' | 'all'>('current');
   // 卡片内页签：备份默认打开已在用的那一侧
   const [backupTab, setBackupTab] = useState<'local' | 'cloud'>(() => cloudBackupConfig.enabled ? 'cloud' : 'local');
-  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'video' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
+  const [apiTab, setApiTab] = useState<'chat' | 'vision' | 'image' | 'video' | 'logs'>(entry === 'vision' || entry === 'video' ? entry : 'chat');
   const [videoFocus, setVideoFocus] = useState<CompanionVideoProvider>();
   const [voiceFocus, setVoiceFocus] = useState<{ provider?: TtsProvider }>();
   const [voiceTab, setVoiceTab] = useState<'voice' | 'song'>('voice');
@@ -2857,7 +2859,7 @@ const Settings: React.FC = () => {
             onFocusRequest={detail => setApiTab(detail === 'logs' ? 'logs' : 'chat')}
         >
             <SettingsTabs prefix="settings-api" label="API 类型" selected={apiTab} onSelect={setApiTab}
-                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'logs', label: 'API 调用记录' }]}>
+                tabs={[{ id: 'chat', label: '对话' }, { id: 'vision', label: isVisionApiReady(apiConfig.visionApi) ? '识图 · 已接入' : '识图 · 未接入' }, { id: 'image', label: isImageGenerationReady(apiConfig.imageGenerationApi) ? '生图 · 已接入' : '生图 · 未接入' }, { id: 'video', label: '视频理解' }, { id: 'logs', label: 'API 调用记录' }]}>
             {apiTab === 'chat' ? (
               <div className="api-connection-compact">
                 <ApiSlotEditor
@@ -2882,6 +2884,11 @@ const Settings: React.FC = () => {
                   当前使用独立模型的角色为：{characters.filter(c => c.dialogueApi).map(c => c.name).join('、') || '暂无'}
                 </p>
               </div>
+            ) : apiTab === 'image' ? (
+              <ImageGenerationSettings
+                value={apiConfig.imageGenerationApi}
+                onSave={next => updateApiConfig({ imageGenerationApi: next })}
+              />
             ) : apiTab === 'video' ? <div data-companion-video><CompanionVideoSettings key={videoFocus} initialProvider={videoFocus} api={apiConfig}
               saveVideoApi={config => updateApiConfig(videoProfilePatch(apiConfig, config))}/></div> : apiTab === 'logs' ? <ApiCallLogModal embedded isOpen onClose={() => setApiTab('chat')} /> : (
               <div data-vision-settings className="api-connection-compact">

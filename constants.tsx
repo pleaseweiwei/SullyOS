@@ -40,6 +40,7 @@ import {
   HouseLine,
   Leaf,
   Aperture,
+  ShareNetwork,
 } from '@phosphor-icons/react';
 
 // SVG 图标库 - Phosphor Icons
@@ -84,6 +85,7 @@ export const Icons: Record<string, React.FC<{ className?: string }>> = {
   WorldHome: ({ className }) => <HouseLine className={className} weight="regular" />,
   LifeRecord: ({ className }) => <Leaf className={className} weight="regular" />,
   Moments: ({ className }) => <Aperture className={className} weight="regular" />,
+  Relations: ({ className }) => <ShareNetwork className={className} weight="regular" />,
 };
 
 export const INSTALLED_APPS: AppConfig[] = [
@@ -99,6 +101,7 @@ export const INSTALLED_APPS: AppConfig[] = [
   { id: AppID.CheckPhone, name: '查手机', icon: 'CheckPhone', color: 'slate' },
   { id: AppID.FriendFeed, name: '哔哔', icon: 'FriendFeed', color: 'emerald' },
   { id: AppID.Moments, name: '朋友圈', icon: 'Moments', color: 'sky' },
+  { id: AppID.Relations, name: '关系网', icon: 'Relations', color: 'violet' },
   // { id: AppID.Browser, name: '浏览器', icon: 'Browser', color: 'blue' }, // Hidden
   { id: AppID.Date, name: '见面', icon: 'Date', color: 'pink' },
   { id: AppID.User, name: '档案', icon: 'User', color: 'blue' },

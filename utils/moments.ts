@@ -52,15 +52,6 @@ export interface MomentPost {
     source: MomentPostSource;
 }
 
-export interface MomentImageApiConfig {
-    /** OpenAI 兼容接口根地址，例如 https://api.openai.com/v1（也可直接填到 /images/generations）。 */
-    baseUrl: string;
-    apiKey: string;
-    model: string;
-    /** 出图尺寸，如 1024x1024。 */
-    size: string;
-}
-
 /** 角色自动发帖频率。低 = 6~12 小时一条，中 = 2~5 小时，高 = 30~90 分钟。 */
 export type MomentPostFrequency = 'off' | 'low' | 'medium' | 'high';
 
@@ -68,8 +59,6 @@ export interface MomentSettings {
     id: 'main';
     /** 朋友圈封面（data URL 或 http(s) 地址）。 */
     cover: string;
-    /** AI 配图用的生图接口；未配置时发帖页不显示可用配图。 */
-    imageApi?: MomentImageApiConfig;
     /** 每个角色的自动发帖频率，缺省视为关闭。 */
     frequencies?: Record<string, MomentPostFrequency>;
     updatedAt: number;
@@ -88,16 +77,30 @@ export interface MomentNpc {
     createdAt: number;
 }
 
+/** 关系网的一条连线。ownerCharacterId 决定它属于哪个角色/分组的关系网。 */
+export interface MomentRelation {
+    id: string;
+    ownerCharacterId: string;
+    fromId: string;
+    fromName: string;
+    fromKind: 'character' | 'npc';
+    toId: string;
+    toName: string;
+    toKind: 'character' | 'npc';
+    label: string;
+    createdAt: number;
+    source: 'auto' | 'manual';
+}
+
 export interface MomentSettingsPatch {
     cover?: string;
-    /** 传 null 表示清空生图配置。 */
-    imageApi?: MomentImageApiConfig | null;
     frequencies?: Record<string, MomentPostFrequency>;
 }
 
 const STORE_POSTS = 'moment_posts';
 const STORE_SETTINGS = 'moment_settings';
 const STORE_NPCS = 'moment_npcs';
+const STORE_RELATIONS = 'moment_relations';
 
 export const USER_AUTHOR_ID = 'user';
 
@@ -203,6 +206,62 @@ export async function deleteMomentNpc(id: string): Promise<void> {
     });
 }
 
+export async function listMomentRelations(): Promise<MomentRelation[]> {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        if (!db.objectStoreNames.contains(STORE_RELATIONS)) {
+            resolve([]);
+            return;
+        }
+        const request = db.transaction(STORE_RELATIONS, 'readonly').objectStore(STORE_RELATIONS).getAll();
+        request.onsuccess = () => resolve((request.result || []) as MomentRelation[]);
+        request.onerror = () => reject(request.error);
+    });
+}
+
+export async function putMomentRelation(relation: MomentRelation): Promise<void> {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_RELATIONS, 'readwrite');
+        tx.objectStore(STORE_RELATIONS).put(relation);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('关系保存失败'));
+    });
+}
+
+export async function deleteMomentRelation(id: string): Promise<void> {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_RELATIONS, 'readwrite');
+        tx.objectStore(STORE_RELATIONS).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('关系删除失败'));
+    });
+}
+
+/** 清掉某角色关系网里的自动连线（重新生成前使用），手动连线保留。 */
+export async function clearAutoMomentRelations(ownerCharacterId: string): Promise<void> {
+    const db = await openDB();
+    if (!db.objectStoreNames.contains(STORE_RELATIONS)) return;
+    await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_RELATIONS, 'readwrite');
+        const store = tx.objectStore(STORE_RELATIONS);
+        const cursorRequest = store.openCursor();
+        cursorRequest.onsuccess = () => {
+            const cursor = cursorRequest.result;
+            if (!cursor) return;
+            const record = cursor.value as MomentRelation;
+            if (record.ownerCharacterId === ownerCharacterId && record.source === 'auto') cursor.delete();
+            cursor.continue();
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('关系清理失败'));
+    });
+}
+
 export async function loadMomentSettings(): Promise<MomentSettings | null> {
     const db = await openDB();
     return new Promise((resolve, reject) => {
@@ -219,13 +278,10 @@ export async function loadMomentSettings(): Promise<MomentSettings | null> {
 export async function saveMomentSettings(patch: MomentSettingsPatch): Promise<MomentSettings> {
     const db = await openDB();
     const existing = await loadMomentSettings();
-    const hasImageApi = Object.prototype.hasOwnProperty.call(patch, 'imageApi');
-    const imageApi = hasImageApi ? (patch.imageApi ?? undefined) : existing?.imageApi;
     const frequencies = patch.frequencies ?? existing?.frequencies;
     const settings: MomentSettings = {
         id: 'main',
         cover: patch.cover ?? existing?.cover ?? '',
-        ...(imageApi ? { imageApi } : {}),
         ...(frequencies && Object.keys(frequencies).length > 0 ? { frequencies } : {}),
         updatedAt: Date.now(),
     };

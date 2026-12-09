@@ -1,11 +1,16 @@
-import type { MomentImageApiConfig } from './moments';
+import type { ImageGenerationApiConfig } from '../types';
 
 /**
- * 朋友圈 AI 配图：走 OpenAI 兼容的 images/generations 接口。
- * 只做最小实现——不依赖其它 App 的会话配置，失败时把接口原文带回给调用方提示。
+ * 全局生图：走 OpenAI 兼容的 images/generations 接口。
+ * 配置放在「设置 → API 配置 → 生图」，所有需要 AI 图片的 App 共用；
+ * 未配置时调用方自行保持原来的行为。
  */
 
 const IMAGE_REQUEST_TIMEOUT = 180_000;
+
+export function isImageGenerationReady(config?: ImageGenerationApiConfig | null): config is ImageGenerationApiConfig {
+    return Boolean(config?.baseUrl?.trim() && config?.model?.trim());
+}
 
 /** 用户填 .../v1 时补成 .../v1/images/generations；已经填全的保持不变。 */
 export function resolveImagesGenerationUrl(baseUrl: string): string {
@@ -32,14 +37,14 @@ async function urlToDataUrl(url: string): Promise<string> {
     }
 }
 
-export async function generateMomentImage(
-    config: MomentImageApiConfig,
+export async function generateImage(
+    config: ImageGenerationApiConfig,
     prompt: string,
     options: { signal?: AbortSignal } = {},
 ): Promise<string> {
     const url = resolveImagesGenerationUrl(config.baseUrl);
-    if (!url) throw new Error('请先在朋友圈设置里填写生图 API 地址');
-    if (!config.model.trim()) throw new Error('请先在朋友圈设置里填写生图模型');
+    if (!url) throw new Error('请先在设置里填写生图 API 地址');
+    if (!config.model.trim()) throw new Error('请先在设置里填写生图模型');
     const text = prompt.trim();
     if (!text) throw new Error('先写点内容，或描述想生成的画面');
 

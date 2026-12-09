@@ -199,6 +199,7 @@ const STORE_CATEGORY: Record<string, StorageCategoryKey> = {
     moment_posts: 'moments',
     moment_settings: 'moments',
     moment_npcs: 'moments',
+    moment_relations: 'moments',
     xhs_stock: 'xhs',
     xhs_activities: 'xhs',
     xhs_owned_posts: 'xhs',

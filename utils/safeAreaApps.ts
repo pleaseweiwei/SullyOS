@@ -24,6 +24,7 @@ export const SELF_SAFE_AREA_APPS: ReadonlySet<AppID> = new Set<AppID>([
     AppID.CheckPhone,
     AppID.FriendFeed,
     AppID.Moments,
+    AppID.Relations,
     AppID.Study,
     AppID.FAQ,
     AppID.Game,

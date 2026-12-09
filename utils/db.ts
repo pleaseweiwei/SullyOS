@@ -92,7 +92,8 @@ const DB_NAME = spaceDatabaseName('AetherOS_Data');
 // v76：只索引用户明确排入角色日程的记录。未关联和待确认的记录没有索引项。
 // v78：生活记录独立 App 新增 workout_routines（跟练动作本）。
 // v80：朋友圈新增 moment_npcs（从角色生成的路人，带 AI 头像）。
-const DB_VERSION = 80;
+// v81：朋友圈新增 moment_relations（关系网连线）。
+const DB_VERSION = 81;
 
 const STORE_CHARACTERS = 'characters';
 const STORE_CHAR_GROUPS = 'character_groups'; // 角色分组定义（角色通过 groupId 指向；与群聊 groups 无关）
@@ -154,6 +155,7 @@ const STORE_STORY_THEATER_MASKS = 'story_theater_masks'; // 剧场原创人物�
 const STORE_MOMENT_POSTS = 'moment_posts'; // 朋友圈动态（用户/角色/NPC 共用一张表）
 const STORE_MOMENT_SETTINGS = 'moment_settings'; // 朋友圈设置单例（封面等）
 const STORE_MOMENT_NPCS = 'moment_npcs'; // 朋友圈路人（从角色生成，带 AI 头像）
+const STORE_MOMENT_RELATIONS = 'moment_relations'; // 朋友圈关系网（角色/路人之间的连线）
 
 // API 调用记录：保留近 5 天，超期丢弃；再加一个硬上限防止异常情况撑爆
 const API_CALL_LOG_MAX_AGE_MS = 5 * 24 * 60 * 60 * 1000;
@@ -565,6 +567,12 @@ function makeSpaceOpener(DB_NAME: string) {
       if (!db.objectStoreNames.contains(STORE_MOMENT_NPCS)) {
           const mnStore = db.createObjectStore(STORE_MOMENT_NPCS, { keyPath: 'id' });
           mnStore.createIndex('ownerCharacterId', 'ownerCharacterId', { unique: false });
+      }
+
+      // v81: 朋友圈关系网
+      if (!db.objectStoreNames.contains(STORE_MOMENT_RELATIONS)) {
+          const mrStore = db.createObjectStore(STORE_MOMENT_RELATIONS, { keyPath: 'id' });
+          mrStore.createIndex('ownerCharacterId', 'ownerCharacterId', { unique: false });
       }
 
       createStore(STORE_HOTNEWS, { keyPath: 'id' });

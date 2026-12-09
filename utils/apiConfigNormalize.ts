@@ -1,4 +1,4 @@
-import type { APIConfig, ApiPreset, CompanionVideoApiConfig, DialogueApiConfig, VisionApiConfig } from '../types';
+import type { APIConfig, ApiPreset, CompanionVideoApiConfig, DialogueApiConfig, ImageGenerationApiConfig, VisionApiConfig } from '../types';
 import { normalizeLlmBaseUrl } from './llmEndpoint';
 
 // Clipboard contents can carry zero-width characters that String.trim() does not
@@ -69,6 +69,19 @@ function normalizeVisionSlot(visionApi: VisionApiConfig): VisionApiConfig {
   };
 }
 
+function normalizeImageGenerationApi(value: ImageGenerationApiConfig | undefined): ImageGenerationApiConfig | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const baseUrl = normalizeApiBaseUrl(value.baseUrl);
+  const model = normalizeApiModel(value.model);
+  if (!baseUrl || !model) return undefined;
+  return {
+    baseUrl,
+    apiKey: normalizeApiCredential(value.apiKey),
+    model,
+    size: cleanEdgeCharacters(value.size) || '1024x1024',
+  };
+}
+
 const videoIds = ['doubao', 'minimax', 'minimax-overseas', 'zhipu', 'custom'] as const;
 // Never restore retired external-upload addresses or tokens from imported profiles.
 function normalizeVideo(video: CompanionVideoApiConfig): CompanionVideoApiConfig {
@@ -80,6 +93,7 @@ function normalizeVideo(video: CompanionVideoApiConfig): CompanionVideoApiConfig
 
 export function normalizeApiConfig(config: APIConfig): APIConfig {
   const visionApi = config.visionApi;
+  const imageGenerationApi = normalizeImageGenerationApi(config.imageGenerationApi);
   const videoApi = config.companionVideoApi;
   const stt = config.companionStt;
   const emotionApi = normalizeOptionalDialogueSlot(config.emotionApi);
@@ -110,6 +124,7 @@ export function normalizeApiConfig(config: APIConfig): APIConfig {
     emotionApi,
     thinkingTranslationApi,
     ...(visionApi ? { visionApi: normalizeVisionSlot(visionApi) } : {}),
+    ...(imageGenerationApi ? { imageGenerationApi } : {}),
     ...(config.minimaxApiKey !== undefined ? { minimaxApiKey: normalizeApiCredential(config.minimaxApiKey) } : {}),
     ...(config.minimaxGroupId !== undefined ? { minimaxGroupId: normalizeApiCredential(config.minimaxGroupId) } : {}),
     ...(config.fishAudioApiKey !== undefined ? { fishAudioApiKey: normalizeApiCredential(config.fishAudioApiKey) } : {}),

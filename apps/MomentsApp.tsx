@@ -16,46 +16,43 @@ import { useOS } from '../context/OSContext';
 import { useConfirmDialog } from '../hooks/useConfirmDialog';
 import {
     USER_AUTHOR_ID,
+    clearAutoMomentRelations,
     deleteMomentNpc,
     deleteMomentPost,
     deleteMomentPostsByAuthor,
+    deleteMomentRelation,
     listMomentPosts,
     listMomentNpcs,
+    listMomentRelations,
     loadMomentSettings,
     newMomentId,
     putMomentNpc,
     putMomentPost,
+    putMomentRelation,
     saveMomentSettings,
     type MomentAuthor,
     type MomentComment,
-    type MomentImageApiConfig,
     type MomentNpc,
     type MomentPost,
     type MomentPostFrequency,
     type MomentSettings,
     type MomentVisibility,
 } from '../utils/moments';
-import { generateMomentImage } from '../utils/momentsImage';
+import { generateImage, isImageGenerationReady } from '../utils/imageGeneration';
 import {
     MOMENT_FREQUENCY_LABELS,
     generateMomentDraft,
     generateMomentNpcs,
+    generateMomentRelations,
     generateNpcMomentDraft,
-    generateNpcReactions,
+    generateMomentReactions,
+    type MomentReactor,
     getDueCharacterIds,
     getNextFireAt,
     markAutoFired,
     syncAutoSchedules,
 } from '../utils/momentsAuto';
 import './moments.css';
-
-const EMPTY_IMAGE_API: MomentImageApiConfig = { baseUrl: '', apiKey: '', model: '', size: '1024x1024' };
-const IMAGE_SIZES = [
-    { value: '1024x1024', label: '1024 × 1024（方图）' },
-    { value: '1024x1536', label: '1024 × 1536（竖图）' },
-    { value: '1536x1024', label: '1536 × 1024（横图）' },
-    { value: '512x512', label: '512 × 512（小图）' },
-];
 
 const MAX_IMAGES = 9;
 
@@ -232,7 +229,6 @@ export default function MomentsApp() {
 
     // 设置（生图接口）
     const [settingsOpen, setSettingsOpen] = useState(false);
-    const [apiDraft, setApiDraft] = useState<MomentImageApiConfig>(EMPTY_IMAGE_API);
     const [savingSettings, setSavingSettings] = useState(false);
     const [apiError, setApiError] = useState('');
 
@@ -375,6 +371,9 @@ export default function MomentsApp() {
                     source: activeAuthor.kind === 'user' ? 'manual' : 'character',
                 };
                 await persistPost(post);
+                // 以角色身份手动发的动态，也给同分组的人一个接话的机会。
+                const ownerChar = characters.find(character => character.id === activeAuthor.id);
+                if (ownerChar) void reactWithNpcs(post, ownerChar);
             }
             setComposeOpen(false);
             setEditing(null);
@@ -417,38 +416,9 @@ export default function MomentsApp() {
     };
 
     const openSettings = () => {
-        setApiDraft(settings?.imageApi ? { ...settings.imageApi } : { ...EMPTY_IMAGE_API });
         setFreqDraft(settings?.frequencies ? { ...settings.frequencies } : {});
         setApiError('');
         setSettingsOpen(true);
-    };
-
-    const saveImageSettings = async () => {
-        const baseUrl = apiDraft.baseUrl.trim();
-        const model = apiDraft.model.trim();
-        if (Boolean(baseUrl) !== Boolean(model)) {
-            setApiError('接口地址和模型需要一起填写');
-            return;
-        }
-        setSavingSettings(true);
-        setApiError('');
-        try {
-            const next = await saveMomentSettings({
-                imageApi: baseUrl ? {
-                    baseUrl,
-                    apiKey: apiDraft.apiKey.trim(),
-                    model,
-                    size: apiDraft.size || '1024x1024',
-                } : null,
-            });
-            setSettings(next);
-            setSettingsOpen(false);
-        } catch (error) {
-            console.error('[Moments] 生图设置保存失败', error);
-            setApiError('保存失败，请稍后重试');
-        } finally {
-            setSavingSettings(false);
-        }
     };
 
     const saveAutoSettings = async () => {
@@ -477,21 +447,55 @@ export default function MomentsApp() {
         }
     };
 
+    const groupKeyOfCharacter = (charId: string) => {
+        const char = characters.find(item => item.id === charId);
+        return char?.groupId || '__ungrouped__';
+    };
+
     const reactWithNpcs = async (post: MomentPost, owner: (typeof characters)[number]) => {
-        const sameOwner = npcs.filter(npc => npc.ownerCharacterId === owner.id);
-        const candidates = sameOwner.length > 0 ? sameOwner : npcs;
-        if (candidates.length === 0) return;
+        // 只有同一角色分组里的人能互相点赞/评论；路人跟随归属角色的分组。
+        let groupKey = '';
+        if (post.author.kind === 'character') {
+            groupKey = groupKeyOfCharacter(post.author.id);
+        } else if (post.author.kind === 'npc') {
+            const npc = npcs.find(item => item.id === post.author.id);
+            if (!npc) return;
+            groupKey = groupKeyOfCharacter(npc.ownerCharacterId);
+        } else {
+            return;
+        }
+
+        const reactors: MomentReactor[] = [];
+        for (const char of characters) {
+            if (char.id === post.author.id) continue;
+            if ((char.groupId || '__ungrouped__') !== groupKey) continue;
+            reactors.push({
+                id: char.id,
+                name: char.name,
+                persona: (char.description || char.systemPrompt || '同一分组里的角色').slice(0, 120),
+                avatar: char.avatar || '',
+                kind: 'character',
+            });
+        }
+        for (const npc of npcs) {
+            if (npc.id === post.author.id) continue;
+            if (groupKeyOfCharacter(npc.ownerCharacterId) !== groupKey) continue;
+            reactors.push({ id: npc.id, name: npc.name, persona: npc.persona, avatar: npc.avatar, kind: 'npc' });
+        }
+        const pool = reactors.slice(0, 12);
+        if (pool.length === 0) return;
+
         try {
-            const reactions = await generateNpcReactions(post.text, post.author.name, candidates, owner, apiConfig, apiPresets);
+            const reactions = await generateMomentReactions(post.text, post.author.name, pool, owner, apiConfig, apiPresets);
             if (reactions.length === 0) return;
             const likes = [...post.likes];
             const comments = [...post.comments];
             for (const reaction of reactions) {
-                const npc = candidates.find(item => item.name === reaction.name);
-                if (!npc) continue;
+                const actor = pool.find(item => item.name === reaction.name);
+                if (!actor) continue;
                 if (reaction.action === 'like') {
-                    if (!likes.some(like => like.id === npc.id)) {
-                        likes.push({ id: npc.id, name: npc.name, kind: 'npc' });
+                    if (!likes.some(like => like.id === actor.id)) {
+                        likes.push({ id: actor.id, name: actor.name, kind: actor.kind });
                     }
                 } else if (reaction.text) {
                     const target = reaction.replyTo
@@ -499,10 +503,10 @@ export default function MomentsApp() {
                         : undefined;
                     comments.push({
                         id: newMomentId('cmt'),
-                        authorId: npc.id,
-                        authorName: npc.name,
-                        authorAvatar: npc.avatar,
-                        authorKind: 'npc',
+                        authorId: actor.id,
+                        authorName: actor.name,
+                        authorAvatar: actor.avatar,
+                        authorKind: actor.kind,
                         text: reaction.text,
                         createdAt: Date.now(),
                         ...(reaction.replyTo ? { replyToId: target?.id, replyToName: target?.authorName || reaction.replyTo } : {}),
@@ -514,7 +518,7 @@ export default function MomentsApp() {
             await putMomentPost(updated);
             setPosts(prev => prev.map(item => (item.id === updated.id ? updated : item)));
         } catch (error) {
-            console.warn('[Moments] 路人互动失败', error);
+            console.warn('[Moments] 自动互动失败', error);
         }
     };
 
@@ -576,7 +580,7 @@ export default function MomentsApp() {
                     await putMomentPost(post);
                     setPosts(prev => [post, ...prev].sort((a, b) => b.createdAt - a.createdAt));
                     const owner = char || characters.find(item => item.id === npc!.ownerCharacterId);
-                    if (owner && npcs.length > 0 && Math.random() < 0.75) {
+                    if (owner && Math.random() < 0.75) {
                         void reactWithNpcs(post, owner);
                     }
                 } catch (error) {
@@ -607,15 +611,15 @@ export default function MomentsApp() {
                 setNpcStatus('没有生成出可用路人，换个角色再试试');
                 return;
             }
-            const imageApi = settings?.imageApi;
-            const canDraw = Boolean(imageApi?.baseUrl && imageApi?.model);
+            const imageApi = apiConfig.imageGenerationApi;
+            const canDraw = isImageGenerationReady(imageApi);
             const created: MomentNpc[] = [];
             for (const draft of drafts) {
                 let avatar = '';
                 if (canDraw && imageApi) {
                     setNpcStatus(`正在给「${draft.name}」生成头像…`);
                     try {
-                        avatar = await generateMomentImage(
+                        avatar = await generateImage(
                             imageApi,
                             `人物头像特写，${draft.persona}，正脸，生活感，方形构图，清晰的五官`,
                         );
@@ -636,6 +640,37 @@ export default function MomentsApp() {
                 created.push(npc);
             }
             setNpcs(prev => [...prev, ...created]);
+            const allNpcs = [...npcs, ...created];
+            setNpcStatus('正在生成关系网…');
+            try {
+                const edges = await generateMomentRelations(char, allNpcs, apiConfig, apiPresets);
+                if (edges.length > 0) {
+                    await clearAutoMomentRelations(char.id);
+                    const refs = new Map<string, { id: string; name: string; kind: 'character' | 'npc' }>();
+                    refs.set(char.name, { id: char.id, name: char.name, kind: 'character' });
+                    for (const npc of allNpcs) refs.set(npc.name, { id: npc.id, name: npc.name, kind: 'npc' });
+                    for (const edge of edges) {
+                        const from = refs.get(edge.fromName);
+                        const to = refs.get(edge.toName);
+                        if (!from || !to) continue;
+                        await putMomentRelation({
+                            id: newMomentId('rel'),
+                            ownerCharacterId: char.id,
+                            fromId: from.id,
+                            fromName: from.name,
+                            fromKind: from.kind,
+                            toId: to.id,
+                            toName: to.name,
+                            toKind: to.kind,
+                            label: edge.label,
+                            createdAt: Date.now(),
+                            source: 'auto',
+                        });
+                    }
+                }
+            } catch (error) {
+                console.warn('[Moments] 生成关系网失败', error);
+            }
             setNpcStatus(canDraw ? `已生成 ${created.length} 个路人和头像` : `已生成 ${created.length} 个路人（未配置生图，头像用名字首字）`);
         } catch (error) {
             console.error('[Moments] 生成路人失败', error);
@@ -656,6 +691,12 @@ export default function MomentsApp() {
         try {
             await deleteMomentPostsByAuthor(npc.id);
             await deleteMomentNpc(npc.id);
+            const allRelations = await listMomentRelations();
+            for (const relation of allRelations) {
+                if (relation.fromId === npc.id || relation.toId === npc.id) {
+                    await deleteMomentRelation(relation.id);
+                }
+            }
             setNpcs(prev => prev.filter(item => item.id !== npc.id));
             setPosts(prev => prev.filter(post => post.author.id !== npc.id));
             setFreqDraft(prev => {
@@ -691,11 +732,8 @@ export default function MomentsApp() {
     }, [loading, settings]);
 
     const openAiImage = () => {
-        const configured = Boolean(settings?.imageApi?.baseUrl && settings?.imageApi?.model);
-        if (!configured) {
-            setSettingsOpen(true);
-            setApiDraft(settings?.imageApi ? { ...settings.imageApi } : { ...EMPTY_IMAGE_API });
-            setApiError('先配置生图接口，才能使用 AI 配图');
+        if (!isImageGenerationReady(apiConfig.imageGenerationApi)) {
+            window.alert('请先到「设置 → API 配置 → 生图」接入生图接口');
             return;
         }
         setAiPrompt('');
@@ -705,15 +743,15 @@ export default function MomentsApp() {
     };
 
     const runAiImage = async () => {
-        const config = settings?.imageApi;
-        if (!config) return;
+        const config = apiConfig.imageGenerationApi;
+        if (!config || !isImageGenerationReady(config)) return;
         const authorHint = activeAuthor ? `以「${activeAuthor.name}」的视角，` : '';
         const prompt = aiPrompt.trim() || `${authorHint}${draftText.trim()}`;
         setAiLoading(true);
         setAiError('');
         setAiResult('');
         try {
-            const image = await generateMomentImage(config, prompt);
+            const image = await generateImage(config, prompt);
             setAiResult(image);
         } catch (error) {
             console.error('[Moments] AI 配图失败', error);
@@ -976,59 +1014,14 @@ export default function MomentsApp() {
                         <div className="moments-sheet-body">
                             <p className="moments-section-title">AI 配图</p>
                             <p className="moments-sheet-hint">
-                                AI 配图使用 OpenAI 兼容的 images/generations 接口。地址填到 /v1 即可，例如 https://api.openai.com/v1；清空地址即关闭配图。
+                                生图接口是全局设置：到「设置 → API 配置 → 生图」接入后，发帖配图和路人人像都会使用它；没接时保持原来的样子。
                             </p>
-                            <label className="moments-field">
-                                <span>接口地址</span>
-                                <input
-                                    value={apiDraft.baseUrl}
-                                    onChange={event => setApiDraft(prev => ({ ...prev, baseUrl: event.target.value }))}
-                                    placeholder="https://api.openai.com/v1"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                />
-                            </label>
-                            <label className="moments-field">
-                                <span>API Key</span>
-                                <input
-                                    type="password"
-                                    value={apiDraft.apiKey}
-                                    onChange={event => setApiDraft(prev => ({ ...prev, apiKey: event.target.value }))}
-                                    placeholder="sk-...（可留空）"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                />
-                            </label>
-                            <label className="moments-field">
-                                <span>模型</span>
-                                <input
-                                    value={apiDraft.model}
-                                    onChange={event => setApiDraft(prev => ({ ...prev, model: event.target.value }))}
-                                    placeholder="dall-e-3 / gpt-image-1 / flux"
-                                    autoCapitalize="off"
-                                    spellCheck={false}
-                                />
-                            </label>
-                            <label className="moments-field">
-                                <span>尺寸</span>
-                                <select
-                                    value={apiDraft.size}
-                                    onChange={event => setApiDraft(prev => ({ ...prev, size: event.target.value }))}
-                                >
-                                    {IMAGE_SIZES.map(size => (
-                                        <option key={size.value} value={size.value}>{size.label}</option>
-                                    ))}
-                                </select>
-                            </label>
-                            {apiError && <p className="moments-sheet-error">{apiError}</p>}
-                            <button className="moments-primary" disabled={savingSettings} onClick={() => void saveImageSettings()}>
-                                {savingSettings ? '保存中…' : '保存配图设置'}
-                            </button>
 
                             <p className="moments-section-title">自动发帖</p>
                             <p className="moments-sheet-hint">
                                 开启后角色会按人设随机发朋友圈。频率只是大致间隔，打开朋友圈时才会生成，错过的时间不会连续补发。
                             </p>
+                            {apiError && <p className="moments-sheet-error">{apiError}</p>}
                             {autoError && <p className="moments-sheet-error">{autoError}</p>}
                             <div className="moments-auto-list">
                                 {characters.length === 0 && <p className="moments-sheet-hint">还没有角色，先去添加角色吧。</p>}

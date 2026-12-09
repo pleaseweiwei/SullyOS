@@ -368,6 +368,89 @@ ${npc.persona}
     return parseDraft(extractContent(await safeResponseJson(res)));
 }
 
+export interface GeneratedRelation {
+    fromName: string;
+    toName: string;
+    label: string;
+}
+
+/** 为角色和它名下的路人补一张关系网。只返回名字和关系词，由调用方换成稳定 ID。 */
+export async function generateMomentRelations(
+    owner: CharacterProfile,
+    npcs: MomentNpc[],
+    globalApi: APIConfig,
+    presets: readonly ApiPreset[] = [],
+): Promise<GeneratedRelation[]> {
+    if (npcs.length === 0) return [];
+    const api = resolveDialogueApi(globalApi, owner, undefined, presets);
+    const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
+    if (!baseUrl || !api.model) throw new Error('这个角色没有可用的对话 API');
+
+    const roster = [
+        `- ${owner.name}：${(owner.description || owner.systemPrompt || '本尊').slice(0, 100)}`,
+        ...npcs.map(npc => `- ${npc.name}：${npc.persona}`),
+    ].join('\n');
+    const prompt = `为下面的朋友圈人物补一张关系网。
+
+## 人物
+${roster}
+
+## 要求
+- 只使用上面出现过的名字，不要编新名字。
+- 输出 3~8 条关系，尽量让每个人都有至少一条连线。
+- 关系要符合人物身份和性格，label 用简短的中文关系词：同事、邻居、老同学、朋友、闺蜜、暗恋、互相看不顺眼、常去咖啡店的老板 等。
+- 不要输出自己对自己的关系。
+
+## 输出格式
+只输出 JSON 数组，不要代码围栏、不要额外说明：
+[{"from":"名字","to":"另一个名字","label":"关系"}]`;
+
+    const res = await fetchLlm(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...(api.apiKey ? { Authorization: `Bearer ${api.apiKey}` } : {}),
+        },
+        body: JSON.stringify({
+            model: api.model,
+            messages: [
+                { role: 'system', content: '你在设计一群普通人之间真实的社会关系。只输出要求的 JSON 数组。' },
+                { role: 'user', content: prompt },
+            ],
+            temperature: 0.85,
+            max_tokens: 600,
+            stream: false,
+        }),
+        __sullyMeta: {
+            appId: 'moments',
+            appName: '朋友圈',
+            charId: owner.id,
+            charName: owner.name,
+            purpose: '生成关系网',
+        },
+    } as RequestInit);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    const arr = parseJsonArray(extractContent(await safeResponseJson(res)));
+    const names = new Set([owner.name, ...npcs.map(npc => npc.name)]);
+    const seen = new Set<string>();
+    const out: GeneratedRelation[] = [];
+    for (const item of arr) {
+        const record = item as { from?: unknown; to?: unknown; label?: unknown };
+        const fromName = String(record?.from ?? '').trim();
+        const toName = String(record?.to ?? '').trim();
+        const label = String(record?.label ?? '').trim().slice(0, 20);
+        if (!fromName || !toName || !label) continue;
+        if (!names.has(fromName) || !names.has(toName) || fromName === toName) continue;
+        const key = [fromName, toName].sort().join('|');
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ fromName, toName, label });
+        if (out.length >= 8) break;
+    }
+    return out;
+}
+
 export interface MomentNpcReaction {
     name: string;
     action: 'like' | 'comment';
@@ -376,27 +459,36 @@ export interface MomentNpcReaction {
     replyTo?: string;
 }
 
-/** 让几位路人看完一条动态后决定点赞还是留言；同一批里可以互相接话。 */
-export async function generateNpcReactions(
+/** 能对动态做出反应的人：同分组的角色或路人。 */
+export interface MomentReactor {
+    id: string;
+    name: string;
+    persona: string;
+    avatar: string;
+    kind: 'character' | 'npc';
+}
+
+/** 让同分组的人看完一条动态后决定点赞还是留言；同一批里可以互相接话。 */
+export async function generateMomentReactions(
     postText: string,
     postAuthorName: string,
-    npcs: MomentNpc[],
+    reactors: MomentReactor[],
     owner: CharacterProfile,
     globalApi: APIConfig,
     presets: readonly ApiPreset[] = [],
 ): Promise<MomentNpcReaction[]> {
-    if (npcs.length === 0) return [];
+    if (reactors.length === 0) return [];
     const api = resolveDialogueApi(globalApi, owner, undefined, presets);
     const baseUrl = String(api.baseUrl || '').replace(/\/+$/, '');
     if (!baseUrl || !api.model) return [];
 
-    const roster = npcs.slice(0, 12).map(npc => `- ${npc.name}：${npc.persona}`).join('\n');
+    const roster = reactors.slice(0, 12).map(item => `- ${item.name}：${item.persona}`).join('\n');
     const prompt = `朋友圈里刚出现了一条动态：
 
 作者：${postAuthorName}
 正文：${postText || '（只有图片）'}
 
-你可以从下面这些路人里挑 1~3 位，让他们看到这条动态后做出反应：
+你可以从下面这份名单里挑 1~3 位，让他们看到这条动态后做出反应：
 
 ${roster}
 
@@ -438,7 +530,7 @@ ${roster}
     if (!res.ok) return [];
 
     const arr = parseJsonArray(extractContent(await safeResponseJson(res)));
-    const byName = new Map(npcs.map(npc => [npc.name, npc]));
+    const byName = new Map(reactors.map(item => [item.name, item]));
     const used = new Set<string>();
     const out: MomentNpcReaction[] = [];
     for (const item of arr) {
