@@ -3,6 +3,7 @@ import type { ImageGenerationApiConfig } from '../../types';
 import { fetchAvailableImageModels, generateImage, isImageGenerationReady } from '../../utils/imageGeneration';
 
 const IMAGE_SIZES = [
+    { value: 'auto', label: '自动（按画面决定）' },
     { value: '832x1216', label: '832 × 1216（NAI 竖图）' },
     { value: '1216x832', label: '1216 × 832（NAI 横图）' },
     { value: '1024x1024', label: '1024 × 1024（方图）' },
@@ -23,7 +24,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
     const [baseUrl, setBaseUrl] = useState(value?.baseUrl || '');
     const [apiKey, setApiKey] = useState(value?.apiKey || '');
     const [model, setModel] = useState(value?.model || '');
-    const initialSize = value?.size || '1024x1024';
+    const initialSize = value?.size || 'auto';
     const initialIsPreset = IMAGE_SIZES.some(item => item.value === initialSize);
     const [sizeMode, setSizeMode] = useState<'preset' | 'custom'>(initialIsPreset ? 'preset' : 'custom');
     const [presetSize, setPresetSize] = useState(initialIsPreset ? initialSize : '1024x1024');
@@ -44,7 +45,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
         setBaseUrl(value?.baseUrl || '');
         setApiKey(value?.apiKey || '');
         setModel(value?.model || '');
-        const next = value?.size || '1024x1024';
+        const next = value?.size || 'auto';
         const isPreset = IMAGE_SIZES.some(item => item.value === next);
         setSizeMode(isPreset ? 'preset' : 'custom');
         if (isPreset) setPresetSize(next);

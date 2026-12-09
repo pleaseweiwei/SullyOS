@@ -40,6 +40,27 @@ function parseImageSize(size?: string): { width: number; height: number } {
     return { width: Number(matched[1]) || 1024, height: Number(matched[2]) || 1024 };
 }
 
+/**
+ * 自动尺寸：按画面内容猜构图。
+ * 头像/特写/方形 → 方图；躺卧/立绘/全身/手机/壁纸 → 竖图；风景/街道/全景/横 → 横图；默认竖图。
+ */
+export function resolveAutoImageSize(prompt: string, provider: 'openai' | 'novelai'): string {
+    const text = String(prompt || '');
+    if (/方形|正方形|方图|头像|特写|正面照|证件照/.test(text)) {
+        return '1024x1024';
+    }
+    if (/横|wide|landscape|全景|风景|街道|城市|天空|远景/.test(text)) {
+        return provider === 'novelai' ? '1216x832' : '1536x1024';
+    }
+    return provider === 'novelai' ? '832x1216' : '1024x1536';
+}
+
+/** 实际发请求时用的尺寸：auto 交给画面判断，其余原样使用。 */
+export function effectiveImageSize(config: ImageGenerationApiConfig, prompt: string): string {
+    if (config.size === 'auto') return resolveAutoImageSize(prompt, imageProviderOf(config));
+    return config.size || '1024x1024';
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
     let binary = '';
     const chunk = 0x8000;
@@ -82,8 +103,8 @@ async function novelAiResponseToDataUrl(res: Response): Promise<string> {
     return `data:${sniffImageMime(buffer)};base64,${bytesToBase64(buffer)}`;
 }
 
-function novelAiRequestBody(config: ImageGenerationApiConfig, prompt: string, negative: string): Record<string, unknown> {
-    const { width, height } = parseImageSize(config.size);
+function novelAiRequestBody(config: ImageGenerationApiConfig, prompt: string, negative: string, size: string): Record<string, unknown> {
+    const { width, height } = parseImageSize(size);
     const model = config.model.trim();
     const usesV4Prompt = /diffusion-[45]/i.test(model);
     const parameters: Record<string, unknown> = {
@@ -121,6 +142,7 @@ async function requestGeneratedImage(
     const negative = config.negativePrompt?.trim() || '';
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (config.apiKey.trim()) headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+    const size = effectiveImageSize(config, finalPrompt);
 
     if (imageProviderOf(config) === 'novelai') {
         const url = resolveNovelAiUrl(config.baseUrl);
@@ -128,7 +150,7 @@ async function requestGeneratedImage(
         const res = await fetch(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify(novelAiRequestBody(config, finalPrompt, negative)),
+            body: JSON.stringify(novelAiRequestBody(config, finalPrompt, negative, size)),
             signal,
         });
         if (!res.ok) {
@@ -147,7 +169,7 @@ async function requestGeneratedImage(
             model: config.model.trim(),
             prompt: finalPrompt,
             n: 1,
-            size: config.size || '1024x1024',
+            size,
             ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
             ...(withNegative && negative ? { negative_prompt: negative } : {}),
         }),
