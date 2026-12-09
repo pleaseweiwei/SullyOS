@@ -85,7 +85,7 @@ async function novelAiResponseToDataUrl(res: Response): Promise<string> {
 function novelAiRequestBody(config: ImageGenerationApiConfig, prompt: string, negative: string): Record<string, unknown> {
     const { width, height } = parseImageSize(config.size);
     const model = config.model.trim();
-    const isV4 = /diffusion-4/i.test(model);
+    const usesV4Prompt = /diffusion-[45]/i.test(model);
     const parameters: Record<string, unknown> = {
         width,
         height,
@@ -103,9 +103,9 @@ function novelAiRequestBody(config: ImageGenerationApiConfig, prompt: string, ne
         noise_schedule: 'karras',
         seed: Math.floor(Math.random() * 4294967295),
         negative_prompt: negative,
-        ...(isV4 ? { params_version: 3 } : {}),
+        ...(usesV4Prompt ? { params_version: 3 } : {}),
     };
-    if (isV4) {
+    if (usesV4Prompt) {
         parameters.v4_prompt = { caption: { base_caption: prompt, char_captions: [] }, use_coords: false, use_order: true };
         parameters.v4_negative_prompt = { caption: { base_caption: negative, char_captions: [] }, legacy_uc: false };
     }
@@ -324,10 +324,10 @@ export async function fetchAvailableImageModels(baseUrl: string, apiKey?: string
         if (!res.ok) return [];
         const json = await res.json();
         const items: any[] = Array.isArray(json?.data) ? json.data : [];
-        const keywordRe = /(dall|image|flux|sdxl|sd3|stable|kolors|wanx|ideogram|replicate|playground|midjourney|imagen)/i;
+        const keywordRe = /(dall|image|flux|sdxl|sd3|stable|diffusion|kolors|wanx|ideogram|replicate|playground|midjourney|imagen)/i;
         return items
             .map(m => String(m?.id || ''))
-            .filter(id => keywordRe.test(id))
+            .filter(id => keywordRe.test(id) && !/inpainting/i.test(id))
             .sort();
     } catch {
         return [];

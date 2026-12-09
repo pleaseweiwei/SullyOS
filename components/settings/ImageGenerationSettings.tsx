@@ -11,17 +11,6 @@ const IMAGE_SIZES = [
     { value: '512x512', label: '512 × 512（小图）' },
 ];
 
-/** NovelAI 常见模型名，直接给 NAI 中转用。 */
-const NOVELAI_MODELS = [
-    'nai-diffusion-4-5-full',
-    'nai-diffusion-4-5-curated',
-    'nai-diffusion-4-full',
-    'nai-diffusion-4-curated-preview',
-    'nai-diffusion-3',
-    'nai-diffusion-furry-3',
-    'nai-diffusion-anime-v3',
-];
-
 interface ImageGenerationSettingsProps {
     value?: ImageGenerationApiConfig;
     onSave: (next: ImageGenerationApiConfig | undefined) => void;
@@ -148,7 +137,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
                         <button
                             key={key}
                             type="button"
-                            onClick={() => setProvider(key)}
+                            onClick={() => { setProvider(key); setAvailableModels([]); }}
                             className={`py-2 rounded-lg text-xs font-bold transition-colors ${provider === key ? 'bg-primary text-white' : 'text-slate-500'}`}
                         >
                             {label}
@@ -193,65 +182,39 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
                     <input
                         value={model}
                         onChange={event => setModel(event.target.value)}
-                        placeholder={provider === 'novelai'
-                            ? 'nai-diffusion-4-5-full'
-                            : (availableModels.length > 0 ? '从探测到的列表里选，或手动输入' : 'dall-e-3 / gpt-image-1 / flux')}
+                        placeholder={availableModels.length > 0 ? '从获取到的列表里选，或手动输入' : '点右侧获取模型'}
                         autoCapitalize="off"
                         spellCheck={false}
-                        list={provider === 'novelai' ? 'novelai-image-models' : 'available-image-models'}
+                        list="available-image-models"
                         className="flex-1 bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm font-mono focus:bg-white transition-all"
                     />
-                    {provider === 'openai' && (
-                        <button
-                            type="button"
-                            onClick={() => void handleProbeModels()}
-                            disabled={probeLoading || !baseUrl.trim()}
-                            className="px-3 py-2.5 rounded-xl border border-slate-200/60 text-slate-500 text-xs font-bold disabled:opacity-40 whitespace-nowrap"
-                        >
-                            {probeLoading ? '探测中…' : '🔍 探测模型'}
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        onClick={() => void handleProbeModels()}
+                        disabled={probeLoading || !baseUrl.trim()}
+                        className="px-3 py-2.5 rounded-xl border border-slate-200/60 text-slate-500 text-xs font-bold disabled:opacity-40 whitespace-nowrap"
+                    >
+                        {probeLoading ? '获取中…' : '🔄 获取模型'}
+                    </button>
                 </div>
-                {provider === 'novelai' ? (
-                    <>
-                        <datalist id="novelai-image-models">
-                            {NOVELAI_MODELS.map(m => <option key={m} value={m} />)}
-                        </datalist>
-                        <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
-                            {NOVELAI_MODELS.map(m => (
-                                <button
-                                    key={m}
-                                    type="button"
-                                    onClick={() => setModel(m)}
-                                    className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
-                                >
-                                    {m.replace('nai-diffusion-', '')}
-                                </button>
-                            ))}
-                        </div>
-                    </>
-                ) : (
-                    <>
-                        {availableModels.length > 0 && (
-                            <datalist id="available-image-models">
-                                {availableModels.map(m => <option key={m} value={m} />)}
-                            </datalist>
-                        )}
-                        {availableModels.length > 0 && (
-                            <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
-                                {availableModels.map(m => (
-                                    <button
-                                        key={m}
-                                        type="button"
-                                        onClick={() => setModel(m)}
-                                        className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
-                                    >
-                                        {m}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
-                    </>
+                {availableModels.length > 0 && (
+                    <datalist id="available-image-models">
+                        {availableModels.map(m => <option key={m} value={m} />)}
+                    </datalist>
+                )}
+                {availableModels.length > 0 && (
+                    <div className="mt-1.5 pl-1 flex flex-wrap gap-1.5">
+                        {availableModels.map(m => (
+                            <button
+                                key={m}
+                                type="button"
+                                onClick={() => setModel(m)}
+                                className={`text-[10px] px-2 py-0.5 rounded-full border ${model === m ? 'bg-indigo-500 text-white border-indigo-500' : 'bg-white/50 text-slate-500 border-slate-200/60'}`}
+                            >
+                                {m}
+                            </button>
+                        ))}
+                    </div>
                 )}
             </label>
 
