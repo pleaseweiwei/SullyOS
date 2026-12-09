@@ -43,6 +43,8 @@ export interface MomentPost {
     text: string;
     /** 图片使用压缩后的 data URL，最多 9 张。 */
     images: string[];
+    /** 每张图的元信息，按 index 和 images 对应。AI 生成的图才有，手动发的图可以不填。 */
+    imageMeta?: MomentImageMeta[];
     location?: string;
     visibility: MomentVisibility;
     createdAt: number;
@@ -50,6 +52,26 @@ export interface MomentPost {
     likes: MomentLike[];
     comments: MomentComment[];
     source: MomentPostSource;
+}
+
+/** 单张帖子图片的元信息（AI 生成时带 prompt，方便重绘）。 */
+export interface MomentImageMeta {
+    /** 对应 images 数组的 index */
+    index: number;
+    /** 是否 AI 生成的（手动上传的图不需要重绘） */
+    isAiGenerated: boolean;
+    /** 完整正向 prompt（全局正向 + 角色外观 + 场景描述） */
+    prompt?: string;
+    /** 原始场景描述 */
+    sceneDescription?: string;
+    /** 负向提示词 */
+    promptNegative?: string;
+    /** 全局正向快照 */
+    globalPositive?: string;
+    /** 角色外观片段 */
+    characterAppearance?: string;
+    /** 关联的 GalleryImage id（重绘后可以更新帖子图） */
+    galleryImageId?: string;
 }
 
 /** 角色自动发帖频率。低 = 6~12 小时一条，中 = 2~5 小时，高 = 30~90 分钟。 */

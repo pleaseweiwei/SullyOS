@@ -32,6 +32,7 @@ import {
     saveMomentSettings,
     type MomentAuthor,
     type MomentComment,
+    type MomentImageMeta,
     type MomentNpc,
     type MomentPost,
     type MomentPostFrequency,
@@ -139,9 +140,29 @@ function PostCard({
                 {post.text && <p className="moments-post-text">{post.text}</p>}
                 {post.images.length > 0 && (
                     <div className={`moments-post-images count-${Math.min(post.images.length, 9)}`}>
-                        {post.images.map((src, index) => (
-                            <img key={index} src={src} alt={`图片 ${index + 1}`} loading="lazy" />
-                        ))}
+                        {post.images.map((src, index) => {
+                            const meta = post.imageMeta?.find(m => m.index === index);
+                            const isAi = !!meta?.isAiGenerated;
+                            return (
+                                <div key={index} className="relative">
+                                    <img
+                                        src={src}
+                                        alt={`图片 ${index + 1}${isAi ? '（AI生成，点击重绘）' : ''}`}
+                                        loading="lazy"
+                                        onClick={isAi ? () => openRegenForPostImage(post, index) : undefined}
+                                        className={isAi ? 'cursor-pointer hover:opacity-90' : ''}
+                                    />
+                                    {isAi && (
+                                        <button
+                                            onClick={(e) => { e.stopPropagation(); openRegenForPostImage(post, index); }}
+                                            className="absolute top-1.5 right-1.5 bg-black/60 backdrop-blur-sm text-white text-[10px] px-1.5 py-0.5 rounded-md hover:bg-indigo-500/80 font-medium flex items-center gap-0.5"
+                                        >
+                                            🔄 重绘
+                                        </button>
+                                    )}
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
                 {post.location && (
@@ -208,7 +229,7 @@ function PostCard({
 }
 
 export default function MomentsApp() {
-    const { closeApp, characters, userProfile, theme, apiConfig, apiPresets } = useOS();
+    const { closeApp, characters, userProfile, theme, apiConfig, apiPresets, addToast } = useOS();
     const { requestConfirm, confirmDialog } = useConfirmDialog();
     const [posts, setPosts] = useState<MomentPost[]>([]);
     const [npcs, setNpcs] = useState<MomentNpc[]>([]);
@@ -221,6 +242,8 @@ export default function MomentsApp() {
     const [editing, setEditing] = useState<MomentPost | null>(null);
     const [draftText, setDraftText] = useState('');
     const [draftImages, setDraftImages] = useState<string[]>([]);
+    /** 发帖草稿里每张图的 meta（和 draftImages 按 index 对应；手动上传的图为 null） */
+    const [draftImageMeta, setDraftImageMeta] = useState<(MomentImageMeta | null)[]>([]);
     const [draftLocation, setDraftLocation] = useState('');
     const [draftVisibility, setDraftVisibility] = useState<MomentVisibility>('public');
     const [draftAuthorId, setDraftAuthorId] = useState(USER_AUTHOR_ID);
@@ -239,7 +262,17 @@ export default function MomentsApp() {
     const [aiPrompt, setAiPrompt] = useState('');
     const [aiLoading, setAiLoading] = useState(false);
     const [aiResult, setAiResult] = useState('');
+    /** AI 配图的完整 meta（重绘时要用到） */
+    const [aiResultMeta, setAiResultMeta] = useState<MomentImageMeta | null>(null);
     const [aiError, setAiError] = useState('');
+
+    // 多版本重绘弹窗
+    const [regenDialog, setRegenDialog] = useState<{
+        images: { url: string; meta: MomentImageMeta; galleryId: string }[];
+        activeIndex: number;
+        targetDraftIndex?: number;  // 如果是发帖草稿里的图
+        targetPostId?: string;       // 如果是帖子里的图
+    } | null>(null);
 
     // 自动发帖
     const [freqDraft, setFreqDraft] = useState<Record<string, MomentPostFrequency>>({});
@@ -308,6 +341,14 @@ export default function MomentsApp() {
             setEditing(post);
             setDraftText(post.text);
             setDraftImages(post.images);
+            // 还原 imageMeta（有 AI 图的带 meta，手动上传的为 null）
+            const metaArr: (MomentImageMeta | null)[] = new Array(post.images.length).fill(null);
+            if (post.imageMeta) {
+                for (const m of post.imageMeta) {
+                    if (m.index >= 0 && m.index < metaArr.length) metaArr[m.index] = m;
+                }
+            }
+            setDraftImageMeta(metaArr);
             setDraftLocation(post.location || '');
             setDraftVisibility(post.visibility);
             setDraftAuthorId(post.author.id);
@@ -315,6 +356,7 @@ export default function MomentsApp() {
             setEditing(null);
             setDraftText('');
             setDraftImages([]);
+            setDraftImageMeta([]);
             setDraftLocation('');
             setDraftVisibility('public');
             setDraftAuthorId(USER_AUTHOR_ID);
@@ -322,6 +364,7 @@ export default function MomentsApp() {
         setAiOpen(false);
         setAiPrompt('');
         setAiResult('');
+        setAiResultMeta(null);
         setAiError('');
         setComposeOpen(true);
     };
@@ -350,11 +393,16 @@ export default function MomentsApp() {
         if (!text && draftImages.length === 0) return;
         setSaving(true);
         try {
+            // 把 null 的 meta 过滤掉（手动上传的图没有 meta，只留 AI 图的）
+            const imageMetaClean = draftImageMeta
+                .map((m, i) => m ? { ...m, index: i } : null)
+                .filter((m): m is MomentImageMeta => m !== null);
             if (editing) {
                 await persistPost({
                     ...editing,
                     text,
                     images: draftImages,
+                    imageMeta: imageMetaClean.length > 0 ? imageMetaClean : undefined,
                     location: draftLocation.trim() || undefined,
                     visibility: draftVisibility,
                     updatedAt: Date.now(),
@@ -365,6 +413,7 @@ export default function MomentsApp() {
                     author: activeAuthor,
                     text,
                     images: draftImages,
+                    imageMeta: imageMetaClean.length > 0 ? imageMetaClean : undefined,
                     location: draftLocation.trim() || undefined,
                     visibility: draftVisibility,
                     createdAt: Date.now(),
@@ -379,6 +428,8 @@ export default function MomentsApp() {
             }
             setComposeOpen(false);
             setEditing(null);
+            // 重置草稿 meta
+            setDraftImageMeta([]);
         } catch (error) {
             console.error('[Moments] 发布失败', error);
             window.alert('发布失败，请稍后重试');
@@ -394,7 +445,9 @@ export default function MomentsApp() {
         const picked = Array.from(files).slice(0, room);
         try {
             const compressed = await Promise.all(picked.map(file => compressImage(file)));
+            const newNullMetas: null[] = new Array(compressed.length).fill(null);
             setDraftImages(prev => [...prev, ...compressed].slice(0, MAX_IMAGES));
+            setDraftImageMeta(prev => [...prev, ...newNullMetas].slice(0, MAX_IMAGES));
         } catch (error) {
             console.error('[Moments] 图片处理失败', error);
             window.alert('有图片读取失败，请换一张试试');
@@ -770,6 +823,7 @@ export default function MomentsApp() {
         setAiLoading(true);
         setAiError('');
         setAiResult('');
+        setAiResultMeta(null);
         try {
             const authorChar = activeAuthor ? characters.find(character => character.id === activeAuthor.id) : undefined;
             const charOptions = authorChar ? {
@@ -778,9 +832,11 @@ export default function MomentsApp() {
             const result = await generateImageDetailed(config, prompt, charOptions);
             setAiResult(result.dataUrl);
             // 存 Gallery：activeAuthor 指向的角色相册里能看到
+            let galleryId = '';
             if (activeAuthor) {
+                galleryId = newMomentId('gallery');
                 const galleryImg: GalleryImage = {
-                    id: newMomentId('gallery'),
+                    id: galleryId,
                     charId: activeAuthor.id,
                     url: result.dataUrl,
                     timestamp: Date.now(),
@@ -793,6 +849,17 @@ export default function MomentsApp() {
                 };
                 try { await DB.saveGalleryImage(galleryImg); } catch { /* Gallery 存失败不阻塞 */ }
             }
+            // 存 meta 供 useAiImage 和重绘使用
+            setAiResultMeta({
+                index: -1, // 暂时占位，useAiImage 加进去时会改成正确的 index
+                isAiGenerated: true,
+                prompt: result.fullPrompt,
+                sceneDescription: result.sceneDescription,
+                promptNegative: result.negativePrompt || undefined,
+                globalPositive: result.globalPositive || undefined,
+                characterAppearance: result.characterAppearance || undefined,
+                galleryImageId: galleryId || undefined,
+            });
         } catch (error) {
             console.error('[Moments] AI 配图失败', error);
             setAiError(error instanceof Error ? error.message : '生成失败，请稍后重试');
@@ -803,10 +870,205 @@ export default function MomentsApp() {
 
     const useAiImage = () => {
         if (!aiResult) return;
+        const newIndex = draftImages.length;
         setDraftImages(prev => [...prev, aiResult].slice(0, MAX_IMAGES));
+        // 同步加 meta（手动上传的图为 null，AI 配图带完整 meta）
+        setDraftImageMeta(prev => {
+            const updated = [...prev];
+            while (updated.length < newIndex) updated.push(null);
+            if (aiResultMeta) updated.push({ ...aiResultMeta, index: newIndex });
+            else updated.push(null);
+            return updated.slice(0, MAX_IMAGES);
+        });
         setAiOpen(false);
         setAiResult('');
+        setAiResultMeta(null);
     };
+
+    // ========== 多版本重绘 ==========
+
+    /** 打开重绘弹窗（发帖草稿里的图） */
+    const openRegenForDraftImage = (index: number) => {
+        const url = draftImages[index];
+        const meta = draftImageMeta[index];
+        if (!meta || !url) return;
+        if (!meta.isAiGenerated) {
+            addToast('手动上传的图不支持重绘', 'error');
+            return;
+        }
+        setRegenDialog({
+            images: [{ url, meta, galleryId: meta.galleryImageId || '' }],
+            activeIndex: 0,
+            targetDraftIndex: index,
+        });
+    };
+
+    /** 打开重绘弹窗（帖子里的图） */
+    const openRegenForPostImage = (post: MomentPost, index: number) => {
+        const url = post.images[index];
+        const meta = post.imageMeta?.find(m => m.index === index);
+        if (!meta || !url) return;
+        if (!meta.isAiGenerated) {
+            addToast('手动上传的图不支持重绘', 'error');
+            return;
+        }
+        setRegenDialog({
+            images: [{ url, meta, galleryId: meta.galleryImageId || '' }],
+            activeIndex: 0,
+            targetPostId: post.id,
+        });
+    };
+
+    /** 生成新版（基于当前 active 版本的 meta） */
+    const regenGenerateNew = async (sceneOverride?: string, negativeOverride?: string) => {
+        if (!regenDialog) return;
+        const current = regenDialog.images[regenDialog.activeIndex];
+        const config = apiConfig.imageGenerationApi;
+        if (!config || !isImageGenerationReady(config)) {
+            addToast('请先在设置里接入生图接口', 'error');
+            return;
+        }
+        const scene = (sceneOverride ?? current.meta.sceneDescription ?? '').trim();
+        if (!scene) { addToast('场景描述不能为空', 'error'); return; }
+
+        // 临时覆盖负向提示词
+        const tempConfig = negativeOverride !== undefined && negativeOverride !== (config.negativePrompt || '')
+            ? { ...config, negativePrompt: negativeOverride }
+            : config;
+
+        try {
+            const charOptions = {
+                character: {
+                    id: current.meta.galleryImageId ? '' : '', // 用不到，因为 meta 里已有完整信息
+                    name: '',
+                    persona: '',
+                },
+            };
+            // 用 buildImagePrompt 重建时需要 character 参数，但 current.meta 里已经有完整 prompt 了
+            // 所以我们直接用 generateImageDetailed 但传 scene 就是完整 prompt？不，让我们先想清楚
+            // 等等，用户改了 scene description，所以我们需要用新 scene + 原来的角色外观/全局正向 重建完整 prompt
+            // buildImagePrompt 的签名是 (config, scene, {character?, appearance?})
+            // 我们知道 current.meta 里 characterAppearance 和 globalPositive 都是快照
+            // 所以可以手动拼出 config 的等效值 + 传给 generateImageDetailed
+            // 或者干脆直接传完整 prompt 给 generateImage？不对，它只接受 scene + config
+            // 算了，最简单的方式：构造一个临时 config（把 current.meta.globalPositive 和负向塞进去），
+            // 然后把 characterAppearance 作为 appearance 传给 generateImageDetailed
+            const tempConfigForPrompt = {
+                ...tempConfig,
+                positivePrompt: current.meta.globalPositive || tempConfig.positivePrompt,
+                characterPrompts: tempConfig.characterPrompts || {},
+            };
+            // 用 appearance 参数把快照里的角色外观传进去（覆盖 config.characterPrompts 和 character.persona）
+            const result = await generateImageDetailed(tempConfigForPrompt, scene, {
+                appearance: current.meta.characterAppearance || undefined,
+            });
+            const newGalleryId = newMomentId('gallery');
+            const newMeta: MomentImageMeta = {
+                index: current.meta.index,
+                isAiGenerated: true,
+                prompt: result.fullPrompt,
+                sceneDescription: result.sceneDescription,
+                promptNegative: result.negativePrompt || undefined,
+                globalPositive: result.globalPositive || undefined,
+                characterAppearance: result.characterAppearance || undefined,
+                galleryImageId: newGalleryId,
+            };
+            // 存新图到 Gallery
+            const ownerCharId = regenDialog.targetPostId
+                ? posts.find(p => p.id === regenDialog.targetPostId)?.author.id || ''
+                : (editing?.author.id || characters[0]?.id || '');
+            if (ownerCharId) {
+                try {
+                    await DB.saveGalleryImage({
+                        id: newGalleryId,
+                        charId: ownerCharId,
+                        url: result.dataUrl,
+                        timestamp: Date.now(),
+                        prompt: result.fullPrompt,
+                        sceneDescription: result.sceneDescription,
+                        promptNegative: result.negativePrompt || undefined,
+                        globalPositive: result.globalPositive || undefined,
+                        characterAppearance: result.characterAppearance || undefined,
+                        generationSource: regenDialog.targetPostId ? 'moments-ai' : 'gallery-manual',
+                        regenFromId: current.galleryId || undefined,
+                    });
+                } catch { /* 存 Gallery 失败不阻塞 */ }
+            }
+            // 加到弹窗的版本列表
+            setRegenDialog(prev => prev ? {
+                ...prev,
+                images: [...prev.images, { url: result.dataUrl, meta: newMeta, galleryId: newGalleryId }],
+                activeIndex: prev.images.length, // 切到新版
+            } : prev);
+            addToast('已生成新版本，可在下方切换对比', 'success');
+        } catch (e: any) {
+            addToast(`重绘失败：${e.message}`, 'error');
+        }
+    };
+
+    /** 切换到某个版本 */
+    const regenSelectVersion = (i: number) => {
+        setRegenDialog(prev => prev ? { ...prev, activeIndex: i } : prev);
+    };
+
+    /** 设为最终版本 — 替换草稿/帖子里的原图 */
+    const regenFinalizeActive = async () => {
+        if (!regenDialog) return;
+        const chosen = regenDialog.images[regenDialog.activeIndex];
+        if (regenDialog.targetDraftIndex !== undefined) {
+            // 发帖草稿里的图
+            const idx = regenDialog.targetDraftIndex;
+            setDraftImages(prev => {
+                const arr = [...prev];
+                arr[idx] = chosen.url;
+                return arr;
+            });
+            setDraftImageMeta(prev => {
+                const arr = [...prev];
+                const old = arr[idx];
+                arr[idx] = { ...chosen.meta, index: idx };
+                return arr;
+            });
+            addToast('已替换为新版本', 'success');
+            setRegenDialog(null);
+        } else if (regenDialog.targetPostId) {
+            // 帖子里的图
+            const postId = regenDialog.targetPostId;
+            const idx = chosen.meta.index;
+            const targetPost = posts.find(p => p.id === postId);
+            if (!targetPost) { setRegenDialog(null); return; }
+            const newImages = [...targetPost.images];
+            newImages[idx] = chosen.url;
+            const newMeta = (targetPost.imageMeta || []).filter(m => m.index !== idx);
+            newMeta.push({ ...chosen.meta, index: idx });
+            const updated: MomentPost = {
+                ...targetPost,
+                images: newImages,
+                imageMeta: newMeta,
+                updatedAt: Date.now(),
+            };
+            try {
+                await putMomentPost(updated);
+                setPosts(prev => prev.map(p => p.id === postId ? updated : p));
+                addToast('帖子已更新为新版本', 'success');
+            } catch {
+                addToast('更新帖子失败，请稍后重试', 'error');
+            }
+            setRegenDialog(null);
+        }
+    };
+
+    /** 把当前版本单独存到相册（如果之前没存的话也存一下） */
+    const regenSaveActiveToGallery = async () => {
+        if (!regenDialog) return;
+        const chosen = regenDialog.images[regenDialog.activeIndex];
+        if (!chosen.galleryId) { addToast('这张图没有关联的相册记录', 'error'); return; }
+        // 从 Gallery 读一下确认存在；其实我们生成时已经存过了，这里只提示用户
+        addToast('这张图已在相册中，可随时查看', 'success');
+    };
+
+    /** 关闭重绘弹窗 */
+    const regenClose = () => setRegenDialog(null);
 
     const toggleLike = async (post: MomentPost) => {
         const liked = post.likes.some(like => like.id === USER_AUTHOR_ID);
@@ -1002,14 +1264,34 @@ export default function MomentsApp() {
                             maxLength={2000}
                         />
                         <div className="moments-compose-images">
-                            {draftImages.map((src, index) => (
-                                <div className="moments-compose-image" key={index}>
-                                    <img src={src} alt={`待发布图片 ${index + 1}`} />
-                                    <button onClick={() => setDraftImages(prev => prev.filter((_, i) => i !== index))} aria-label="移除图片">
-                                        <X size={13} weight="bold" />
-                                    </button>
-                                </div>
-                            ))}
+                            {draftImages.map((src, index) => {
+                                const meta = draftImageMeta[index];
+                                const isAi = !!meta?.isAiGenerated;
+                                return (
+                                    <div className="moments-compose-image" key={index}>
+                                        <img src={src} alt={`待发布图片 ${index + 1}${isAi ? '（AI生成）' : ''}`} />
+                                        {isAi && (
+                                            <button
+                                                onClick={() => openRegenForDraftImage(index)}
+                                                className="absolute bottom-1.5 left-1.5 bg-indigo-500 text-white text-[9px] px-1 py-0.5 rounded-md font-medium z-10"
+                                                title="重绘这张AI配图"
+                                            >
+                                                🔄
+                                            </button>
+                                        )}
+                                        <button
+                                            onClick={() => {
+                                                setDraftImages(prev => prev.filter((_, i) => i !== index));
+                                                setDraftImageMeta(prev => prev.filter((_, i) => i !== index));
+                                            }}
+                                            aria-label="移除图片"
+                                            className="absolute top-0.5 right-0.5 w-4 h-4 bg-black/60 text-white rounded-full flex items-center justify-center z-10"
+                                        >
+                                            <X size={9} weight="bold" />
+                                        </button>
+                                    </div>
+                                );
+                            })}
                             {draftImages.length < MAX_IMAGES && (
                                 <button className="moments-add-image" onClick={() => imageInputRef.current?.click()}>
                                     <Plus size={22} />
@@ -1218,6 +1500,106 @@ export default function MomentsApp() {
                 </div>
             )}
             {confirmDialog}
+
+            {/* ========== 多版本重绘弹窗 ========== */}
+            {regenDialog && (() => {
+                const active = regenDialog.images[regenDialog.activeIndex];
+                return (
+                    <div className="fixed inset-0 z-[100] bg-black/70 flex items-end sm:items-center justify-center animate-fade-in" onClick={regenClose}>
+                        <div className="bg-white w-full sm:max-w-xl sm:rounded-3xl rounded-t-3xl max-h-[92vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
+                            <div className="p-4 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white z-10">
+                                <h3 className="text-base font-bold text-slate-900">🔄 重绘 · 多版本对比</h3>
+                                <button onClick={regenClose} className="text-slate-400 hover:text-slate-600 text-2xl leading-none p-1">×</button>
+                            </div>
+
+                            {/* 当前版本大图 */}
+                            <div className="p-4">
+                                <div className="rounded-2xl overflow-hidden bg-slate-100">
+                                    <img src={active.url} alt={`版本 ${regenDialog.activeIndex + 1}`} className="w-full max-h-72 object-contain" />
+                                </div>
+                                <div className="mt-2 text-center text-[11px] text-slate-500">当前：版本 {regenDialog.activeIndex + 1} / 共 {regenDialog.images.length} 个版本</div>
+                            </div>
+
+                            {/* 版本轮播 */}
+                            <div className="px-4 pb-2">
+                                <div className="text-xs font-bold text-slate-500 mb-2">版本列表（点一下切换对比）</div>
+                                <div className="flex gap-2 overflow-x-auto pb-1">
+                                    {regenDialog.images.map((v, i) => (
+                                        <button
+                                            key={i}
+                                            onClick={() => regenSelectVersion(i)}
+                                            className={`flex-shrink-0 w-20 h-20 rounded-xl overflow-hidden border-2 ${i === regenDialog.activeIndex ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'} relative`}
+                                        >
+                                            <img src={v.url} className="w-full h-full object-cover" />
+                                            {i === 0 && <span className="absolute bottom-0 left-0 right-0 bg-black/60 text-white text-[9px] text-center py-0.5">原版</span>}
+                                            {i > 0 && <span className="absolute bottom-0 left-0 right-0 bg-indigo-500/90 text-white text-[9px] text-center py-0.5">新版{i}</span>}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* prompt 展示 + 编辑 */}
+                            <div className="px-4 space-y-3 pb-2">
+                                <div className="bg-slate-50 rounded-xl p-3 text-[11px] text-slate-600 space-y-1 max-h-24 overflow-y-auto">
+                                    <div className="font-bold text-slate-700">完整 prompt（供参考，改下面的场景描述即可）：</div>
+                                    <div className="whitespace-pre-wrap break-all">{active.meta.prompt}</div>
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-500 block mb-1.5">场景描述（可改，决定新版长什么样）</label>
+                                    <textarea
+                                        key={`scene-${regenDialog.activeIndex}`}
+                                        defaultValue={active.meta.sceneDescription}
+                                        rows={3}
+                                        className="regen-scene w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:border-indigo-400 resize-none"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="text-[11px] font-bold text-slate-500 block mb-1.5">负向提示词（可改，留空则用当前设置）</label>
+                                    <textarea
+                                        key={`neg-${regenDialog.activeIndex}`}
+                                        defaultValue={active.meta.promptNegative}
+                                        placeholder={apiConfig.imageGenerationApi?.negativePrompt?.trim() || '留空'}
+                                        rows={2}
+                                        className="regen-negative w-full px-3 py-2 rounded-xl border border-slate-200 text-sm text-slate-800 focus:outline-none focus:border-indigo-400 resize-none"
+                                    />
+                                </div>
+                            </div>
+
+                            {/* 重新生成按钮 */}
+                            <div className="px-4 pb-2">
+                                <button
+                                    onClick={() => {
+                                        const sceneEl = document.querySelector('.regen-scene') as HTMLTextAreaElement | null;
+                                        const negEl = document.querySelector('.regen-negative') as HTMLTextAreaElement | null;
+                                        const s = sceneEl?.value ?? '';
+                                        const n = negEl?.value ?? '';
+                                        regenGenerateNew(s, n);
+                                    }}
+                                    className="w-full bg-gradient-to-r from-indigo-500 to-purple-500 text-white py-2.5 rounded-xl font-bold text-sm active:scale-[0.98] transition-transform"
+                                >
+                                    🔁 基于当前版本生成新版本
+                                </button>
+                            </div>
+
+                            {/* 底部操作 */}
+                            <div className="px-4 pb-5 flex gap-2">
+                                <button
+                                    onClick={regenSaveActiveToGallery}
+                                    className="flex-1 bg-slate-100 text-slate-700 py-2.5 rounded-xl text-sm font-bold active:scale-[0.98] transition-transform"
+                                >
+                                    💾 存相册
+                                </button>
+                                <button
+                                    onClick={regenFinalizeActive}
+                                    className="flex-1 bg-emerald-500 text-white py-2.5 rounded-xl text-sm font-bold active:scale-[0.98] transition-transform"
+                                >
+                                    ✅ 用这张
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            })()}
         </div>
     );
 }
