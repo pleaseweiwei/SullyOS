@@ -426,7 +426,11 @@ export interface ImageGenerationApiConfig {
   model: string;
   /** 出图尺寸，如 1024x1024。 */
   size: string;
-  /** 全局画面风格/游戏提示词，追加到每一次生图；留空不加。 */
+  /** 全局正向提示词，追加到每一次生图；留空不加。 */
+  positivePrompt?: string;
+  /** 全局负向提示词；接口支持 negative_prompt 时随请求发送，留空不发送。 */
+  negativePrompt?: string;
+  /** @deprecated 旧字段名，读取时会并入 positivePrompt。 */
   stylePrompt?: string;
   /** 每个角色的固定外观提示词（key = 角色 id）；留空时自动从角色人设读取。 */
   characterPrompts?: Record<string, string>;

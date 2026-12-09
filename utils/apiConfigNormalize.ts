@@ -74,7 +74,8 @@ function normalizeImageGenerationApi(value: ImageGenerationApiConfig | undefined
   const baseUrl = normalizeApiBaseUrl(value.baseUrl);
   const model = normalizeApiModel(value.model);
   if (!baseUrl || !model) return undefined;
-  const stylePrompt = cleanEdgeCharacters(value.stylePrompt);
+  const positivePrompt = cleanEdgeCharacters(value.positivePrompt || value.stylePrompt);
+  const negativePrompt = cleanEdgeCharacters(value.negativePrompt);
   const characterPrompts = value.characterPrompts && typeof value.characterPrompts === 'object'
     ? Object.fromEntries(Object.entries(value.characterPrompts)
       .map(([id, prompt]) => [cleanEdgeCharacters(id), cleanEdgeCharacters(prompt)] as const)
@@ -85,7 +86,8 @@ function normalizeImageGenerationApi(value: ImageGenerationApiConfig | undefined
     apiKey: normalizeApiCredential(value.apiKey),
     model,
     size: cleanEdgeCharacters(value.size) || '1024x1024',
-    ...(stylePrompt ? { stylePrompt } : {}),
+    ...(positivePrompt ? { positivePrompt } : {}),
+    ...(negativePrompt ? { negativePrompt } : {}),
     ...(Object.keys(characterPrompts).length ? { characterPrompts } : {}),
   };
 }

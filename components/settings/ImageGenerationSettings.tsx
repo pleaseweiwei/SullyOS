@@ -27,7 +27,8 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
     const [apiKey, setApiKey] = useState(value?.apiKey || '');
     const [model, setModel] = useState(value?.model || '');
     const [size, setSize] = useState(value?.size || '1024x1024');
-    const [stylePrompt, setStylePrompt] = useState(value?.stylePrompt || '');
+    const [positivePrompt, setPositivePrompt] = useState(value?.positivePrompt || value?.stylePrompt || '');
+    const [negativePrompt, setNegativePrompt] = useState(value?.negativePrompt || '');
     const [characterPrompts, setCharacterPrompts] = useState<Record<string, string>>(value?.characterPrompts || {});
     const [saved, setSaved] = useState(false);
     const [testing, setTesting] = useState(false);
@@ -39,9 +40,10 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
         setApiKey(value?.apiKey || '');
         setModel(value?.model || '');
         setSize(value?.size || '1024x1024');
-        setStylePrompt(value?.stylePrompt || '');
+        setPositivePrompt(value?.positivePrompt || value?.stylePrompt || '');
+        setNegativePrompt(value?.negativePrompt || '');
         setCharacterPrompts(value?.characterPrompts || {});
-    }, [value?.baseUrl, value?.apiKey, value?.model, value?.size, value?.stylePrompt, value?.characterPrompts]);
+    }, [value?.baseUrl, value?.apiKey, value?.model, value?.size, value?.positivePrompt, value?.negativePrompt, value?.stylePrompt, value?.characterPrompts]);
 
     const current = (): ImageGenerationApiConfig | undefined => {
         const url = baseUrl.trim();
@@ -57,7 +59,8 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
             apiKey: apiKey.trim(),
             model: name,
             size: size || '1024x1024',
-            ...(stylePrompt.trim() ? { stylePrompt: stylePrompt.trim() } : {}),
+            ...(positivePrompt.trim() ? { positivePrompt: positivePrompt.trim() } : {}),
+            ...(negativePrompt.trim() ? { negativePrompt: negativePrompt.trim() } : {}),
             ...(Object.keys(prompts).length ? { characterPrompts: prompts } : {}),
         };
     };
@@ -153,15 +156,29 @@ export default function ImageGenerationSettings({ value, characters, onSave }: I
             </label>
 
             <label className="block">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">画面风格提示词（全局）</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">正向提示词（全局）</span>
                 <textarea
-                    value={stylePrompt}
-                    onChange={event => setStylePrompt(event.target.value)}
+                    value={positivePrompt}
+                    onChange={event => setPositivePrompt(event.target.value)}
                     rows={2}
                     placeholder="例如：日系动画插画风，柔和自然光，画面干净统一"
                     className="mt-1.5 w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm leading-relaxed focus:bg-white transition-all resize-none"
                 />
-                <span className="block mt-1 text-[10px] text-slate-400 pl-1">会追加到每一次生图；留空则不加。</span>
+                <span className="block mt-1 text-[10px] text-slate-400 pl-1">会追加到每一次生图的正向提示词里；留空则不加。</span>
+            </label>
+
+            <label className="block">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">负向提示词（可选）</span>
+                <textarea
+                    value={negativePrompt}
+                    onChange={event => setNegativePrompt(event.target.value)}
+                    rows={2}
+                    placeholder="例如：模糊，低清，畸形手指，多余肢体，文字水印"
+                    className="mt-1.5 w-full bg-white/50 border border-slate-200/60 rounded-xl px-4 py-2.5 text-sm leading-relaxed focus:bg-white transition-all resize-none"
+                />
+                <span className="block mt-1 text-[10px] text-slate-400 pl-1">
+                    接口支持 negative_prompt 时随请求发送；不支持的接口会自动忽略，留空则不发送。
+                </span>
             </label>
 
             <div className="rounded-2xl border border-slate-200/60 bg-white/40 p-3 space-y-2.5">

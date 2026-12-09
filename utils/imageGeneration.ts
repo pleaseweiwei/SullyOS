@@ -46,13 +46,14 @@ export interface GenerateImageOptions {
 }
 
 /**
- * 拼出生图提示词：
- * 全局画面风格 → 人物外观（配置 > 显式传入 > 人设）→ 本次画面描述。
+ * 拼出生图的正向提示词：全局正向提示词 → 人物外观 → 本次画面描述。
+ * 角色：手填外观优先，留空用人设；NPC：用生成时写好的外观。
+ * 负向提示词单独走请求参数，不拼进这里。
  */
 function buildImagePrompt(config: ImageGenerationApiConfig, scene: string, options: GenerateImageOptions): string {
     const sections: string[] = [];
-    const style = config.stylePrompt?.trim();
-    if (style) sections.push(`【全局画面风格】${style}`);
+    const positive = config.positivePrompt?.trim();
+    if (positive) sections.push(positive);
 
     const configured = options.character ? config.characterPrompts?.[options.character.id]?.trim() : '';
     const appearance = options.appearance?.trim() || configured || options.character?.persona?.trim();
@@ -85,7 +86,8 @@ export async function generateImage(
     const timer = setTimeout(() => controller.abort(), IMAGE_REQUEST_TIMEOUT);
     const signal = options.signal ?? controller.signal;
 
-    const call = (withResponseFormat: boolean) => fetch(url, {
+    const negative = config.negativePrompt?.trim() || '';
+    const call = (withResponseFormat: boolean, withNegative: boolean) => fetch(url, {
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
@@ -97,15 +99,19 @@ export async function generateImage(
             n: 1,
             size: config.size || '1024x1024',
             ...(withResponseFormat ? { response_format: 'b64_json' } : {}),
+            ...(withNegative && negative ? { negative_prompt: negative } : {}),
         }),
         signal,
     });
 
     try {
-        // 少数兼容服务不认 response_format，400 时去掉再试一次。
-        let res = await call(true);
+        // 少数兼容服务不认 response_format 或 negative_prompt，400 时逐项去掉再试。
+        let res = await call(true, true);
         if (!res.ok && res.status === 400) {
-            res = await call(false);
+            res = await call(false, true);
+        }
+        if (!res.ok && res.status === 400 && negative) {
+            res = await call(false, false);
         }
         if (!res.ok) {
             const detail = await res.text().catch(() => '');
