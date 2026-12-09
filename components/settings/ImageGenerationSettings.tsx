@@ -23,7 +23,12 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
     const [baseUrl, setBaseUrl] = useState(value?.baseUrl || '');
     const [apiKey, setApiKey] = useState(value?.apiKey || '');
     const [model, setModel] = useState(value?.model || '');
-    const [size, setSize] = useState(value?.size || '1024x1024');
+    const initialSize = value?.size || '1024x1024';
+    const initialIsPreset = IMAGE_SIZES.some(item => item.value === initialSize);
+    const [sizeMode, setSizeMode] = useState<'preset' | 'custom'>(initialIsPreset ? 'preset' : 'custom');
+    const [presetSize, setPresetSize] = useState(initialIsPreset ? initialSize : '1024x1024');
+    const [customWidth, setCustomWidth] = useState(() => /^(\d+)x\d+$/.exec(initialSize)?.[1] || '1024');
+    const [customHeight, setCustomHeight] = useState(() => /^\d+x(\d+)$/.exec(initialSize)?.[1] || '1024');
     const [positivePrompt, setPositivePrompt] = useState(value?.positivePrompt || value?.stylePrompt || '');
     const [negativePrompt, setNegativePrompt] = useState(value?.negativePrompt || '');
     const [characterPrompts, setCharacterPrompts] = useState<Record<string, string>>(value?.characterPrompts || {});
@@ -39,11 +44,27 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
         setBaseUrl(value?.baseUrl || '');
         setApiKey(value?.apiKey || '');
         setModel(value?.model || '');
-        setSize(value?.size || '1024x1024');
+        const next = value?.size || '1024x1024';
+        const isPreset = IMAGE_SIZES.some(item => item.value === next);
+        setSizeMode(isPreset ? 'preset' : 'custom');
+        if (isPreset) setPresetSize(next);
+        setCustomWidth(/^(\d+)x\d+$/.exec(next)?.[1] || '1024');
+        setCustomHeight(/^\d+x(\d+)$/.exec(next)?.[1] || '1024');
         setPositivePrompt(value?.positivePrompt || value?.stylePrompt || '');
         setNegativePrompt(value?.negativePrompt || '');
         setCharacterPrompts(value?.characterPrompts || {});
     }, [value?.provider, value?.baseUrl, value?.apiKey, value?.model, value?.size, value?.positivePrompt, value?.negativePrompt, value?.stylePrompt, value?.characterPrompts]);
+
+    /** 当前尺寸：预设直接取；自定义按 64（NovelAI）/ 16（OpenAI）取整。 */
+    const effectiveSize = (): string => {
+        if (sizeMode === 'preset') return presetSize;
+        const step = provider === 'novelai' ? 64 : 16;
+        const toSize = (raw: string) => {
+            const value = Math.round((Number(raw) || 1024) / step) * step;
+            return Math.min(4096, Math.max(step, value));
+        };
+        return `${toSize(customWidth)}x${toSize(customHeight)}`;
+    };
 
     const current = (): ImageGenerationApiConfig | undefined => {
         const url = baseUrl.trim();
@@ -59,7 +80,7 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
             baseUrl: url,
             apiKey: apiKey.trim(),
             model: name,
-            size: size || '1024x1024',
+            size: effectiveSize(),
             ...(positivePrompt.trim() ? { positivePrompt: positivePrompt.trim() } : {}),
             ...(negativePrompt.trim() ? { negativePrompt: negativePrompt.trim() } : {}),
             ...(Object.keys(prompts).length ? { characterPrompts: prompts } : {}),
@@ -221,14 +242,41 @@ export default function ImageGenerationSettings({ value, onSave }: ImageGenerati
             <label className="block">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest pl-1">尺寸</span>
                 <select
-                    value={size}
-                    onChange={event => setSize(event.target.value)}
+                    value={sizeMode === 'custom' ? 'custom' : presetSize}
+                    onChange={event => {
+                        const next = event.target.value;
+                        if (next === 'custom') setSizeMode('custom');
+                        else { setSizeMode('preset'); setPresetSize(next); }
+                    }}
                     className="mt-1.5 w-full bg-white/50 border border-slate-200/60 rounded-xl px-3 py-2.5 text-sm focus:bg-white transition-all"
                 >
                     {IMAGE_SIZES.map(item => (
                         <option key={item.value} value={item.value}>{item.label}</option>
                     ))}
+                    <option value="custom">自定义尺寸</option>
                 </select>
+                {sizeMode === 'custom' && (
+                    <div className="mt-2 flex items-center gap-2">
+                        <input
+                            type="number"
+                            inputMode="numeric"
+                            value={customWidth}
+                            onChange={event => setCustomWidth(event.target.value)}
+                            className="flex-1 min-w-0 bg-white/50 border border-slate-200/60 rounded-xl px-3 py-2 text-sm text-center focus:bg-white transition-all"
+                        />
+                        <span className="text-slate-400 text-sm">×</span>
+                        <input
+                            type="number"
+                            inputMode="numeric"
+                            value={customHeight}
+                            onChange={event => setCustomHeight(event.target.value)}
+                            className="flex-1 min-w-0 bg-white/50 border border-slate-200/60 rounded-xl px-3 py-2 text-sm text-center focus:bg-white transition-all"
+                        />
+                        <span className="text-[10px] text-slate-400 whitespace-nowrap">
+                            {provider === 'novelai' ? '64 的倍数' : '宽 × 高'}
+                        </span>
+                    </div>
+                )}
             </label>
 
             <label className="block">
